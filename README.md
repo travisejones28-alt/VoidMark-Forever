@@ -1,5 +1,12 @@
 # VoidMark
 
+## Forever 1.2.30: Ride or Die spec gear (v0.6.0)
+
+In `/trd`, select a set and check **Primary spec** or **Secondary spec** under
+Automatic Swap. Switching to that spec equips the set, and it is the set that
+returns after dismount or combat while that spec is active. One set per spec;
+Riding can't be tied. With no tied set, your checked Default set works as before.
+
 ## Forever 1.2.29: Help & Commands
 
 **Options > AddOns > VoidMark > Help & Commands** (or `/vm help`) shows a short FAQ

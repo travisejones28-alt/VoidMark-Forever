@@ -129,6 +129,45 @@ gear:QueueGearRecheck(); timers[#timers].fn()
 eq(TEST_EQUIP_ATTEMPTS,attempts,"gear retry equipped in combat")
 TEST_IN_COMBAT=false
 
+-- Gear sets tied to Primary/Secondary spec: switching spec equips the tied
+-- set, dismount/combat return to it, one set per spec, rename/delete follow.
+TEST_SPEC_GROUP=1
+GetActiveTalentGroup=function() return TEST_SPEC_GROUP end
+gear.db.sets.Holy={[1]="item:201"}; gear.db.sets.Shadow={[1]="item:202"}
+gear.db.selectedSet="Holy"; gear:SetSelectedSpec(1,true)
+gear.db.selectedSet="Shadow"; gear:SetSelectedSpec(2,true)
+eq(gear.db.setSpecs.Holy,1,"Holy not tied to Primary")
+eq(gear.db.setSpecs.Shadow,2,"Shadow not tied to Secondary")
+eq(gear:GetGroundSetName(),"Holy","Primary spec set not the ground set")
+gear.lastSpecGroup=1
+TEST_SPEC_GROUP=2; gear:GetScript("OnEvent")(gear,"ACTIVE_TALENT_GROUP_CHANGED")
+eq(TEST_INVENTORY[1],"item:202","Secondary spec did not equip Shadow")
+TEST_SPEC_GROUP=1; gear:GetScript("OnEvent")(gear,"ACTIVE_TALENT_GROUP_CHANGED")
+eq(TEST_INVENTORY[1],"item:201","Primary spec did not equip Holy")
+gear:GetScript("OnEvent")(gear,"PLAYER_TALENT_UPDATE")
+eq(TEST_INVENTORY[1],"item:201","talent update without a spec change swapped gear")
+gear.db.selectedSet="PvP"; gear:SetSelectedSpec(1,true)
+eq(gear.db.setSpecs.PvP,1,"PvP not tied to Primary"); eq(gear.db.setSpecs.Holy,nil,"two sets tied to Primary")
+eq(TEST_INVENTORY[1],"item:123","tying the active spec did not equip the set")
+gear.db.selectedSet="Riding"; gear:SetSelectedSpec(2,true)
+eq(gear.db.setSpecs.Riding,nil,"Riding was tied to a spec")
+eq(gear.db.defaultGroundSet,"PvP","spec tie changed the checked default")
+TEST_IN_COMBAT=true; TEST_SPEC_GROUP=2
+gear:GetScript("OnEvent")(gear,"PLAYER_REGEN_DISABLED")
+eq(gear.db.pendingGroundSet,"Shadow","combat did not queue the spec set")
+TEST_IN_COMBAT=false; gear:GetScript("OnEvent")(gear,"PLAYER_REGEN_ENABLED")
+eq(TEST_INVENTORY[1],"item:202","combat end did not restore the spec set")
+gear.renameSourceSet="Shadow"
+local box={GetText=function() return "Void" end}
+StaticPopupDialogs.TRD_RENAME_SET.OnAccept({EditBox=box})
+eq(gear.db.setSpecs.Void,2,"rename lost the spec tie"); eq(gear.db.setSpecs.Shadow,nil,"rename left old tie")
+gear.db.selectedSet="Void"; gear:DeleteSelectedSet()
+eq(gear.db.setSpecs.Void,nil,"delete kept the spec tie")
+eq(gear:GetGroundSetName(),"PvP","no spec set did not fall back to default")
+GetActiveTalentGroup=nil
+eq(gear:GetGroundSetName(),"PvP","missing spec API broke ground set")
+gear:RefreshUI()
+
 RaidNotice_AddMessage=oldNotice; PlaySound=oldSound; DEFAULT_CHAT_FRAME.AddMessage=oldChat
 C_ChatInfo.SendAddonMessage=oldSend; C_Timer.After=oldAfter
-print("PASS: Distract removal, full-name KOS/privacy, pairing upgrade, popup control, frame layering and post-Sap gear recovery")
+print("PASS: Distract removal, full-name KOS/privacy, pairing upgrade, popup control, frame layering, post-Sap gear recovery and spec-tied gear sets")
