@@ -354,3 +354,26 @@ do
     db.enabled=wasEnabled
 end
 print('PASS: Enemy Moves test window toggles on and off')
+
+-- 1.2.31: CheckInteractDistance on a hostile player is never called in combat
+-- (Forever reports it as a protected call even inside pcall).
+do
+    local rb=VoidMarkRunBack
+    local api=VoidMarkForever.API
+    local oCID,oExists,oIsPlayer,oWorld,oSpell=api.CheckInteractDistance,api.UnitExists,api.UnitIsPlayer,rb.WorldPosition,rb.SpellRangeBound
+    local calls=0
+    api.CheckInteractDistance=function() calls=calls+1; return true end
+    api.UnitExists=function() return true end
+    api.UnitIsPlayer=function() return true end
+    rb.WorldPosition=function(self,unit) if unit=='player' then return {x=1,y=2,z=0,map=1} end end
+    rb.SpellRangeBound=function() return 30,'Shadow Word: Pain' end
+    TEST_IN_COMBAT=true
+    local p,range,how=rb:CurrentEnemyEnvelope('target')
+    assert(calls==0,'CheckInteractDistance called in combat')
+    assert(p and range==30 and how=='spell range','in combat the spell-range bound is used: '..tostring(how))
+    TEST_IN_COMBAT=false
+    p,range,how=rb:CurrentEnemyEnvelope('target')
+    assert(calls==1 and range==40 and how=='follow range','out of combat the follow-range check still works')
+    api.CheckInteractDistance,api.UnitExists,api.UnitIsPlayer,rb.WorldPosition,rb.SpellRangeBound=oCID,oExists,oIsPlayer,oWorld,oSpell
+end
+print('PASS: no protected interact-range call in combat')

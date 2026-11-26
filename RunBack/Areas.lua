@@ -244,7 +244,11 @@ function A:CurrentEnemyEnvelope(unit)
     if not anchor then return nil end
 
     -- Follow/interact is a cheap, reliable close-range upper bound when true.
-    if self:Safe(VMAPI.CheckInteractDistance,unit,4) then
+    -- 1.2.31: CheckInteractDistance on another player is blocked in combat (the game
+    -- reports "attempted to call a protected function" even inside pcall), so in
+    -- combat only the spell-range bound below is used.
+    local inCombat=type(InCombatLockdown)=="function" and InCombatLockdown()
+    if not inCombat and self:Safe(VMAPI.CheckInteractDistance,unit,4) then
         anchor.uncertainty=40
         anchor.source="observer + positive follow-range check (40 yd envelope)"
         return anchor,40,"follow range"

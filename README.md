@@ -1,5 +1,11 @@
 # VoidMark
 
+## Forever 1.2.31: no protected-call error in combat
+
+RunBack no longer checks follow range on an enemy player during combat. The game blocks
+that check in combat and showed "VoidMarkForever attempted to call a protected function"
+(reported by a player). In combat the enemy's area comes from spell range instead.
+
 ## Forever 1.2.30: Ride or Die spec gear (v0.6.0)
 
 In `/trd`, select a set and check **Primary spec** or **Secondary spec** under
