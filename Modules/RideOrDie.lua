@@ -1,6 +1,6 @@
 local VMAPI = VoidMarkForever.API
 local ADDON_NAME = ...
-local VERSION = "0.6.0"
+local VERSION = "0.6.1"
 
 local TRD = CreateFrame("Frame", "TaliaasRideOrDieFrame")
 _G.TaliaasRideOrDie = TRD
@@ -998,11 +998,76 @@ SlashCmdList.TALIAASRIDEORDIE = function(msg)
     end
 end
 
+-- 1.2.32: item tooltips say which saved sets use the item, e.g.
+-- "Ride or Die: Shadow (Spec 2), PvP". Matches by item ID, in the set list order.
+local function ItemID(link)
+    if type(link) == "number" then return link end
+    return link and tonumber(tostring(link):match("item:(%d+)"))
+end
+
+function TRD:SetsUsingItem(link)
+    local id = ItemID(link)
+    if not id or not self.db or type(self.db.sets) ~= "table" then return nil end
+    local names, seen = {}, {}
+    local function check(name)
+        local set = self.db.sets[name]
+        if seen[name] or type(set) ~= "table" then return end
+        seen[name] = true
+        for _, slot in ipairs(SLOT_IDS) do
+            if ItemID(set[slot]) == id then
+                local spec = self.db.setSpecs and self.db.setSpecs[name]
+                names[#names + 1] = spec and (name .. " (Spec " .. spec .. ")") or name
+                return
+            end
+        end
+    end
+    for _, name in ipairs(self.db.setOrder or {}) do check(name) end
+    local rest = {}
+    for name in pairs(self.db.sets) do if not seen[name] then rest[#rest + 1] = name end end
+    table.sort(rest)
+    for _, name in ipairs(rest) do check(name) end
+    if #names == 0 then return nil end
+    return table.concat(names, ", ")
+end
+
+function TRD:AddTooltipSets(tooltip, item)
+    if not tooltip or tooltip.trdSetsShown then return end
+    if not item and tooltip.GetItem then local _, link = tooltip:GetItem(); item = link end
+    local text = self:SetsUsingItem(item)
+    if not text then return end
+    tooltip.trdSetsShown = true
+    tooltip:AddLine("|cFFB56CFFRide or Die:|r " .. text, 1, 1, 1, true)
+end
+
+-- Same hook pattern as Nexus: TooltipDataProcessor when the client has it,
+-- otherwise OnTooltipSetItem. Every call is pcall'd so a missing script can't error.
+function TRD:HookTooltips()
+    if self.tooltipsHooked then return end
+    self.tooltipsHooked = true
+    local hooked = false
+    if type(TooltipDataProcessor) == "table" and type(TooltipDataProcessor.AddTooltipPostCall) == "function"
+        and type(Enum) == "table" and type(Enum.TooltipDataType) == "table" and Enum.TooltipDataType.Item then
+        hooked = pcall(TooltipDataProcessor.AddTooltipPostCall, Enum.TooltipDataType.Item, function(tooltip, data)
+            pcall(TRD.AddTooltipSets, TRD, tooltip, type(data) == "table" and data.id or nil)
+        end)
+    end
+    for _, tip in ipairs({ GameTooltip, ItemRefTooltip, ShoppingTooltip1, ShoppingTooltip2 }) do
+        if tip and tip.HookScript then
+            if not hooked then
+                pcall(tip.HookScript, tip, "OnTooltipSetItem", function(t) pcall(TRD.AddTooltipSets, TRD, t) end)
+            end
+            pcall(tip.HookScript, tip, "OnTooltipCleared", function(t) t.trdSetsShown = nil end)
+            pcall(tip.HookScript, tip, "OnHide", function(t) t.trdSetsShown = nil end)
+        end
+    end
+end
+
 TRD:SetScript("OnEvent", function(self, event, ...)
     if event == "ADDON_LOADED" then
         local loaded = ...
         if loaded ~= ADDON_NAME then return end
         EnsureDB()
+        self:HookTooltips()
         self:CreateUI()
         VoidMarkForever.RegisterEvent(self,"PLAYER_ENTERING_WORLD")
         VoidMarkForever.RegisterEvent(self,"PLAYER_MOUNT_DISPLAY_CHANGED")

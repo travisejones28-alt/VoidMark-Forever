@@ -157,6 +157,21 @@ gear:GetScript("OnEvent")(gear,"PLAYER_REGEN_DISABLED")
 eq(gear.db.pendingGroundSet,"Shadow","combat did not queue the spec set")
 TEST_IN_COMBAT=false; gear:GetScript("OnEvent")(gear,"PLAYER_REGEN_ENABLED")
 eq(TEST_INVENTORY[1],"item:202","combat end did not restore the spec set")
+-- 1.2.32: tooltips name the sets an item belongs to (by item ID, set order, spec tag).
+do
+    local saved,order=gear.db.sets,gear.db.setOrder
+    gear.db.sets={PvP={[2]="item:500:0:0"},Holy={[2]="item:500"},Shadow={[2]="item:600"},Riding={}}
+    gear.db.setOrder={"PvP","Holy","Shadow","Riding"}
+    local specs=gear.db.setSpecs; gear.db.setSpecs={Shadow=2}
+    eq(gear:SetsUsingItem("|cffffffff|Hitem:500:0:0:0|h[Courier's Clasp]|h|r"),"PvP, Holy","shared item sets")
+    eq(gear:SetsUsingItem(600),"Shadow (Spec 2)","spec tag / item ID lookup")
+    eq(gear:SetsUsingItem("item:999"),nil,"item in no set")
+    local lines={}
+    local tip={AddLine=function(_,t) lines[#lines+1]=t end,GetItem=function() return "Clasp","item:600" end}
+    gear:AddTooltipSets(tip); gear:AddTooltipSets(tip)
+    eq(#lines,1,"tooltip line added once"); assert(lines[1]:find("Shadow (Spec 2)",1,true),"tooltip text: "..tostring(lines[1]))
+    gear.db.sets=saved; gear.db.setSpecs=specs; gear.db.setOrder=order
+end
 gear.renameSourceSet="Shadow"
 local box={GetText=function() return "Void" end}
 StaticPopupDialogs.TRD_RENAME_SET.OnAccept({EditBox=box})

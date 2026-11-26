@@ -1,5 +1,11 @@
 # VoidMark
 
+## Forever 1.2.32: Ride or Die sets on item tooltips (v0.6.1)
+
+Hovering an item shows which of your saved sets use it, in purple at the bottom of the
+tooltip, for example **Ride or Die: Shadow (Spec 2), PvP**. Works on bags, equipped gear,
+links and comparison tooltips. Items in no set show nothing extra.
+
 ## Forever 1.2.31: no protected-call error in combat
 
 RunBack no longer checks follow range on an enemy player during combat. The game blocks
