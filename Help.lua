@@ -192,8 +192,7 @@ local MODULES={
   {'/ty TEXT','Yell TEXT translated for the other faction.'}}},
  {title='Other tools',commands={
   {'/vmc  (or /mcmark, /vmc mark)','Mark your Mind Controlled enemy now.'},
-  {'/vmc on | off','Auto-mark while Priest Mind Control is active.'},
-  {'/vmc show | clear','Show or clear the mark.'},
+  {'/vmc clear','Clear your target\'s raid icon.'},
   {'/tthreat  (or /tthreat status)','Threat check status.'},
   {'/tthreat target','Threat check on your target.'},
   {'/tthreat debug','Threat debug output.'},

@@ -186,3 +186,11 @@ gear:RefreshUI()
 RaidNotice_AddMessage=oldNotice; PlaySound=oldSound; DEFAULT_CHAT_FRAME.AddMessage=oldChat
 C_ChatInfo.SendAddonMessage=oldSend; C_Timer.After=oldAfter
 print("PASS: Distract removal, full-name KOS/privacy, pairing upgrade, popup control, frame layering, post-Sap gear recovery and spec-tied gear sets")
+-- 1.2.33: MC auto marking removed. Nothing in MCMarks reacts to events or runs on a
+-- timer; only /vmc marks, once.
+do
+    local src=assert(io.open("MCMarks.lua")):read("*a")
+    assert(not src:find("RegisterEvent",1,true),"MCMarks still registers events")
+    assert(not src:find("OnUpdate",1,true),"MCMarks still has an OnUpdate loop")
+    assert(VoidMarkMCMarks:IsEnabled()==false,"MC auto marking reports enabled")
+end

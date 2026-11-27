@@ -1,5 +1,11 @@
 # VoidMark
 
+## Forever 1.2.33: MC auto mark removed
+
+VoidMark no longer raid-marks Mind Controlled enemies on its own. It kept re-marking and
+fighting over icons. `/vmc` still marks your MC'd target once when you type it, and
+`/vmc clear` clears your target's icon.
+
 ## Forever 1.2.32: Ride or Die sets on item tooltips (v0.6.1)
 
 Hovering an item shows which of your saved sets use it, in purple at the bottom of the
