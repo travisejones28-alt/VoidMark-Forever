@@ -165,7 +165,7 @@ local function ApplyDefaults()
 
     if DB.enabled == nil then DB.enabled = true end
     if DB.shown == nil then DB.shown = true end
-    if DB.overlayShown == nil then DB.overlayShown = true end
+    if DB.overlayShown == nil then DB.overlayShown = false end
     if DB.overlayDarkness == nil then DB.overlayDarkness = 45 end
     DB.overlayDarkness = math.max(0, math.min(100, tonumber(DB.overlayDarkness) or 45))
     if DB.reportToParty == nil then DB.reportToParty = false end

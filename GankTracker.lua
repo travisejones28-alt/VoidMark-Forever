@@ -17,17 +17,15 @@ GT.totalKills = GT.totalKills or 0
 GT.uniqueKills = GT.uniqueKills or 0
 GT.victims = GT.victims or {}
 
--- One-time migration for the streak feature: PARTY announcements start ON.
--- After this migration the user's PARTY button choice is respected normally.
-if VoidMarkDB and not VoidMarkDB.VoidMarkStreakPartyDefaultV1 then
-    VoidMarkDB.TaliaaGankPartyAnnounce = true
-    VoidMarkDB.VoidMarkStreakPartyDefaultV1 = true
-end
+-- PARTY announcements (kills, streaks, Feign callouts) are OFF on a fresh
+-- install. Saved variables are not loaded while this file runs, so the saved
+-- choice is read at login (GT.LoadPartyAnnounce); updates keep their setting.
+if GT.partyAnnounce == nil then GT.partyAnnounce = false end
 
-if VoidMarkDB and VoidMarkDB.TaliaaGankPartyAnnounce ~= nil then
-    GT.partyAnnounce = VoidMarkDB.TaliaaGankPartyAnnounce and true or false
-else
-    if GT.partyAnnounce == nil then GT.partyAnnounce = true end
+function GT.LoadPartyAnnounce()
+    if not VoidMarkDB then return end
+    if VoidMarkDB.TaliaaGankPartyAnnounce == nil then VoidMarkDB.TaliaaGankPartyAnnounce = false end
+    GT.partyAnnounce = VoidMarkDB.TaliaaGankPartyAnnounce == true
 end
 GT.seenEnemies = GT.seenEnemies or {}
 GT.recentKillEvents = GT.recentKillEvents or {}
@@ -151,8 +149,8 @@ local lastSapAlertAt
 local recentRemoteSapAlerts = {}
 
 local function IsSapAlertEnabled()
-    if not VoidMarkDB then return true end
-    if VoidMarkDB.VoidMarkSapAlert == nil then VoidMarkDB.VoidMarkSapAlert = true end
+    if not VoidMarkDB then return false end
+    if VoidMarkDB.VoidMarkSapAlert == nil then VoidMarkDB.VoidMarkSapAlert = false end
     return VoidMarkDB.VoidMarkSapAlert == true
 end
 
@@ -1685,7 +1683,7 @@ local function EnsureReportSettings()
         if settings.group ~= nil then
             settings.party = settings.group and true or false
         else
-            settings.party = true
+            settings.party = false
         end
     end
     if settings.guild == nil then settings.guild = false end
@@ -4496,7 +4494,8 @@ MarkHunterFeign = function(guid, name)
     local short = VoidMarkForever.DisplayName(name or "Hunter")
     local message = short .. " FEIGN"
     -- Normal party only: raid/solo stays private, avoiding unexpected raid spam.
-    if IsInGroup and IsInGroup() and not (IsInRaid and IsInRaid()) and SendChatMessage then
+    -- Follows the PARTY button; with it off the callout stays in your own chat.
+    if GT.partyAnnounce and IsInGroup and IsInGroup() and not (IsInRaid and IsInRaid()) and SendChatMessage then
         SendChatMessage(message, "PARTY")
     else
         Print(message)
@@ -4643,6 +4642,7 @@ end
 
 combatMonitor:SetScript("OnEvent", function(_, event, ...)
     if event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" then
+        if event == "PLAYER_LOGIN" then GT.LoadPartyAnnounce() end
         combatPlayerGUID = VoidMarkForever.API.UnitGUID("player") or combatPlayerGUID
         C_Timer.After(0, function()
             RestorePanicVisibility()
@@ -5031,6 +5031,7 @@ SlashCmdList["TALIAAGANK"] = function(msg)
         Print("Local streak/revenge session reset. Shared 08:00 Session/Today and lifetime history were not changed.")
     elseif cmd == "party" then
         GT.partyAnnounce = not GT.partyAnnounce
+        if VoidMarkDB then VoidMarkDB.TaliaaGankPartyAnnounce = GT.partyAnnounce end
         UpdateDisplay()
         Print("Party announcements: " .. (GT.partyAnnounce and "ON" or "OFF"))
     elseif cmd == "report" then

@@ -1885,6 +1885,30 @@ function VoidMark:SanitizeStage1Profile()
 	profile.MapDisplayLimit = "None"
 end
 
+-- Fresh installs start with the extras OFF: kill sounds, Boats compact
+-- overlay, party announcements/callouts, Sap party callout and party report.
+-- An existing install updating to this build keeps exactly what it had: any
+-- setting it never touched is pinned to the old ON default once, so nothing
+-- flips on update. Settings already saved are never changed.
+function VoidMark:ApplyQuietDefaults(hadSavedData)
+	if type(VoidMarkDB) ~= "table" or VoidMarkDB.VoidMarkQuietDefaultsV1 then return end
+	if hadSavedData then
+		VoidMarkDB.VoidMarkKillEffects = VoidMarkDB.VoidMarkKillEffects or {}
+		local ke = VoidMarkDB.VoidMarkKillEffects
+		if ke.enabled == nil then ke.enabled = true end
+		if ke.killSounds == nil then ke.killSounds = true end
+		if ke.multiSounds == nil then ke.multiSounds = true end
+		if VoidMarkDB.VoidMarkSapAlert == nil then VoidMarkDB.VoidMarkSapAlert = true end
+		if VoidMarkDB.TaliaaGankPartyAnnounce == nil then VoidMarkDB.TaliaaGankPartyAnnounce = true end
+		VoidMarkDB.TaliaaGankReportSettings = VoidMarkDB.TaliaaGankReportSettings or {}
+		local rs = VoidMarkDB.TaliaaGankReportSettings
+		if rs.party == nil and rs.group == nil then rs.party = true end
+		TaliaaBoatsDB = type(TaliaaBoatsDB) == "table" and TaliaaBoatsDB or {}
+		if TaliaaBoatsDB.overlayShown == nil then TaliaaBoatsDB.overlayShown = true end
+	end
+	VoidMarkDB.VoidMarkQuietDefaultsV1 = true
+end
+
 function VoidMark:OnInitialize()
 	VoidMark.ActualRealmName = GetRealmName()
 	VoidMark.RealmName = TaliaaCanonicalRealm(VoidMark.ActualRealmName)
@@ -1944,7 +1968,9 @@ function VoidMark:OnInitialize()
 
 	local acedb = LibStub:GetLibrary("AceDB-3.0")
 
+	local hadSavedData = type(VoidMarkDB) == "table" and next(VoidMarkDB) ~= nil
 	VoidMark.db = acedb:New("VoidMarkDB", Default_Profile)
+	VoidMark:ApplyQuietDefaults(hadSavedData)
 
 	-- One-time behavior migration for existing profiles. AceDB preserves old
 	-- profile values, so changing defaults alone would not make current installs

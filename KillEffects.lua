@@ -173,9 +173,10 @@ local function EnsureDB()
     VoidMarkDB.VoidMarkKillEffects = VoidMarkDB.VoidMarkKillEffects or {}
     local db = VoidMarkDB.VoidMarkKillEffects
 
-    if db.enabled == nil then db.enabled = true end
-    if db.killSounds == nil then db.killSounds = true end
-    if db.multiSounds == nil then db.multiSounds = true end
+    -- Off on a fresh install; existing installs keep their saved choice.
+    if db.enabled == nil then db.enabled = false end
+    if db.killSounds == nil then db.killSounds = false end
+    if db.multiSounds == nil then db.multiSounds = false end
     if db.emotes == nil then db.emotes = false end
 
     if db.emoteMode == "default" then

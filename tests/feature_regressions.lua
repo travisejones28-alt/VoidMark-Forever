@@ -194,3 +194,58 @@ do
     assert(not src:find("OnUpdate",1,true),"MCMarks still has an OnUpdate loop")
     assert(VoidMarkMCMarks:IsEnabled()==false,"MC auto marking reports enabled")
 end
+-- 1.2.34: extras are OFF on a fresh install (kill sounds, Boats compact overlay,
+-- party announcements/Feign callouts, Sap party callout, party report), while an
+-- update keeps what the player had: untouched settings are pinned to the old ON.
+do
+    local savedDB, savedBoats, savedParty = VoidMarkDB, TaliaaBoatsDB, GT.partyAnnounce
+    local function boot(db, boats, hadData)
+        VoidMarkDB, TaliaaBoatsDB = db, boats
+        VoidMark:ApplyQuietDefaults(hadData)
+        Emit("ADDON_LOADED","VoidMarkForever")
+        GT.LoadPartyAnnounce()
+    end
+    local played=0
+    local oldPlayFile=PlaySoundFile
+    PlaySoundFile=function() played=played+1; return true, played end
+
+    -- Fresh install.
+    boot({}, nil, false)
+    assert(VoidMarkDB.VoidMarkQuietDefaultsV1,"fresh install marker")
+    eq(TaliaaBoatsDB.overlayShown,false,"fresh Boats compact overlay")
+    eq(GT.partyAnnounce,false,"fresh party announcements")
+    eq(GT:IsSapAlertEnabled(),false,"fresh Sap party callout")
+    VoidMarkKillEffects.lastKillAt=nil
+    VoidMarkKillEffects:OnKill("Enemy-One","Player-1-x")
+    eq(played,0,"fresh install played a kill sound")
+    eq(VoidMarkDB.VoidMarkKillEffects.enabled,false,"fresh kill effects")
+    eq(VoidMarkDB.VoidMarkKillEffects.killSounds,false,"fresh 1-2 kill sounds")
+    eq(VoidMarkDB.VoidMarkKillEffects.multiSounds,false,"fresh 3+ kill sounds")
+
+    -- Update from an older build that never touched these settings: same as before.
+    boot({TaliaaShared={}}, {routes={}}, true)
+    eq(TaliaaBoatsDB.overlayShown,true,"update kept Boats overlay")
+    eq(GT.partyAnnounce,true,"update kept party announcements")
+    eq(GT:IsSapAlertEnabled(),true,"update kept Sap callout")
+    eq(VoidMarkDB.TaliaaGankReportSettings.party,true,"update kept party report")
+    eq(VoidMarkDB.VoidMarkKillEffects.killSounds,true,"update kept kill sounds")
+
+    -- Update where the player already chose: choices are never changed, and the
+    -- migration runs once only.
+    boot({TaliaaGankPartyAnnounce=false,VoidMarkSapAlert=false,
+        VoidMarkKillEffects={enabled=false,killSounds=true,multiSounds=false}},
+        {overlayShown=false}, true)
+    eq(GT.partyAnnounce,false,"update overwrote PARTY OFF")
+    eq(GT:IsSapAlertEnabled(),false,"update overwrote Sap OFF")
+    eq(TaliaaBoatsDB.overlayShown,false,"update overwrote overlay OFF")
+    eq(VoidMarkDB.VoidMarkKillEffects.enabled,false,"update overwrote kill effects OFF")
+    VoidMarkDB.VoidMarkSapAlert=nil
+    VoidMark:ApplyQuietDefaults(true)
+    eq(VoidMarkDB.VoidMarkSapAlert,nil,"quiet-defaults migration ran twice")
+
+    PlaySoundFile=oldPlayFile
+    VoidMarkDB, TaliaaBoatsDB = savedDB, savedBoats
+    Emit("ADDON_LOADED","VoidMarkForever")
+    GT.partyAnnounce=savedParty
+    print("PASS: fresh-install extras OFF, update keeps saved and untouched settings")
+end

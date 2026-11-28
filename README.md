@@ -1,5 +1,12 @@
 # VoidMark
 
+## Forever 1.2.34: extras start OFF on a new install
+
+A brand-new install starts with these OFF: kill sounds (1–2 and 3+), the Boats compact
+overlay, PARTY announcements (kills, streaks and Feign callouts), the Sap party callout,
+and PARTY as a report destination. Turn any of them on from their normal checkboxes or
+buttons. Updating from an older version changes nothing: whatever you had stays as it was.
+
 ## Forever 1.2.33: MC auto mark removed
 
 VoidMark no longer raid-marks Mind Controlled enemies on its own. It kept re-marking and
