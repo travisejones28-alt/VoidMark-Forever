@@ -149,8 +149,8 @@ local lastSapAlertAt
 local recentRemoteSapAlerts = {}
 
 local function IsSapAlertEnabled()
-    if not VoidMarkDB then return false end
-    if VoidMarkDB.VoidMarkSapAlert == nil then VoidMarkDB.VoidMarkSapAlert = false end
+    if not VoidMarkDB then return true end
+    if VoidMarkDB.VoidMarkSapAlert == nil then VoidMarkDB.VoidMarkSapAlert = true end
     return VoidMarkDB.VoidMarkSapAlert == true
 end
 

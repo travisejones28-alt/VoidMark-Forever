@@ -195,7 +195,7 @@ do
     assert(VoidMarkMCMarks:IsEnabled()==false,"MC auto marking reports enabled")
 end
 -- 1.2.34: extras are OFF on a fresh install (kill sounds, Boats compact overlay,
--- party announcements/Feign callouts, Sap party callout, party report), while an
+-- party announcements/Feign callouts, party report; Sap callout stays ON), while an
 -- update keeps what the player had: untouched settings are pinned to the old ON.
 do
     local savedDB, savedBoats, savedParty = VoidMarkDB, TaliaaBoatsDB, GT.partyAnnounce
@@ -214,7 +214,7 @@ do
     assert(VoidMarkDB.VoidMarkQuietDefaultsV1,"fresh install marker")
     eq(TaliaaBoatsDB.overlayShown,false,"fresh Boats compact overlay")
     eq(GT.partyAnnounce,false,"fresh party announcements")
-    eq(GT:IsSapAlertEnabled(),false,"fresh Sap party callout")
+    eq(GT:IsSapAlertEnabled(),true,"fresh Sap party callout should be ON")
     VoidMarkKillEffects.lastKillAt=nil
     VoidMarkKillEffects:OnKill("Enemy-One","Player-1-x")
     eq(played,0,"fresh install played a kill sound")

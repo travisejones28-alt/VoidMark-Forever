@@ -1886,7 +1886,7 @@ function VoidMark:SanitizeStage1Profile()
 end
 
 -- Fresh installs start with the extras OFF: kill sounds, Boats compact
--- overlay, party announcements/callouts, Sap party callout and party report.
+-- overlay, party announcements/callouts and party report (Sap callout stays ON).
 -- An existing install updating to this build keeps exactly what it had: any
 -- setting it never touched is pinned to the old ON default once, so nothing
 -- flips on update. Settings already saved are never changed.
