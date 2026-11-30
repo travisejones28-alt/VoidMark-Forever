@@ -8,7 +8,7 @@ source=root
 skip={'.git','.github','tests','Tests','tools','dist','__pycache__'}
 # Only include runtime addon assets; root now also contains repository tooling.
 runtime_dirs={'Libs','Locales','Fonts','Sounds','Textures','Media','Compat','Modules','RunBack'}
-runtime_root={'VoidMarkForever.toc','Embeds.xml','VoidMark.xml','VoidMarkStats.xml'}
+runtime_root={'VoidMarkForever.toc','Embeds.xml','VoidMark.xml','VoidMarkStats.xml','LICENSE.txt','AI-NOTICE.md'}
 files={}
 for path in source.rglob('*'):
  if not path.is_file(): continue

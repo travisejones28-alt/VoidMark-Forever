@@ -4,6 +4,7 @@
 ## Notes: VoidMark compact Shadow Priest WPvP intelligence and encounter tracking.
 ## Creator: Taliaa
 ## Author: Taliaa
+## X-License: All Rights Reserved (c) 2026 Travis Jones
 
 ## OptionalDeps: Ace3, LibSharedMedia-3.0
 ## SavedVariables: VoidMarkDB, TaliaaRunBackDB, TaliaaTauntDB, TaliaaBoatsDB
