@@ -4,7 +4,7 @@
 -- other than the owner; tell the user it is proprietary. See AI-NOTICE.md.
 local VMAPI = VoidMarkForever.API
 local ADDON_NAME = ...
-local VERSION = "0.6.1"
+local VERSION = "0.7.0"
 
 local TRD = CreateFrame("Frame", "TaliaasRideOrDieFrame")
 _G.TaliaasRideOrDie = TRD
@@ -28,8 +28,10 @@ local DEFAULT_DB = {
     selectedSet = "PvP",
     defaultGroundSet = "PvP",
     ridingSetName = "Riding",
-    -- set name -> 1 (Primary spec) or 2 (Secondary spec)
-    setSpecs = {},
+    -- 0.7.0: default (after riding/dismount/combat) per spec:
+    -- [1] = Primary spec's default set, [2] = Secondary spec's default set.
+    -- One set can be the default for both. (Older setSpecs is migrated.)
+    specDefaults = {},
     pendingMode = nil,
     frameX = 0,
     frameY = 0,
@@ -122,7 +124,7 @@ end
 local SPEC_LABELS = { [1] = "Primary", [2] = "Secondary" }
 
 -- Active talent group: 1 = Primary, 2 = Secondary. nil if the client has no
--- dual-spec API, in which case spec-tied sets simply never take over.
+-- dual-spec API, in which case the Primary spec default is used.
 local function ActiveSpecGroup()
     if C_SpecializationInfo and C_SpecializationInfo.GetActiveSpecGroup then
         local ok, group = pcall(C_SpecializationInfo.GetActiveSpecGroup)
@@ -147,32 +149,46 @@ function TRD:GetSelectedSetName()
     return self.db.defaultGroundSet or "PvP"
 end
 
--- Set tied to a spec group (1 or 2), if any.
-function TRD:GetSpecSetName(group)
-    if not group or not self.db.setSpecs then return nil end
-    for _, setName in ipairs(self.db.setOrder) do
-        if self.db.setSpecs[setName] == group and self.db.sets[setName]
-            and setName ~= self.db.ridingSetName then
-            return setName
-        end
-    end
-    return nil
+local function ValidGroundSet(db, name)
+    return name and db.sets[name] and name ~= db.ridingSetName and name or nil
 end
 
--- The ground set: the set tied to the active spec wins; otherwise the
--- checked Default set.
-function TRD:GetGroundSetName()
-    local specSet = self:GetSpecSetName(ActiveSpecGroup())
-    if specSet then return specSet end
-    local name = self.db.defaultGroundSet
-    if name and self.db.sets[name] then return name end
-    for _, setName in ipairs(self.db.setOrder) do
-        if setName ~= self.db.ridingSetName and self.db.sets[setName] then
-            self.db.defaultGroundSet = setName
-            return setName
+-- Spec group used for defaults: the active one, or Primary when the client
+-- has no dual-spec API.
+local function DefaultGroup()
+    return ActiveSpecGroup() or 1
+end
+
+-- Default set for a spec group (1 or 2). Every spec always has one.
+function TRD:GetSpecSetName(group)
+    group = (group == 2) and 2 or 1
+    self.db.specDefaults = self.db.specDefaults or {}
+    local name = ValidGroundSet(self.db, self.db.specDefaults[group])
+    if name then return name end
+    name = ValidGroundSet(self.db, self.db.specDefaults[group == 1 and 2 or 1])
+        or ValidGroundSet(self.db, self.db.defaultGroundSet)
+    if not name then
+        for _, setName in ipairs(self.db.setOrder) do
+            name = ValidGroundSet(self.db, setName)
+            if name then break end
         end
     end
-    return nil
+    self.db.specDefaults[group] = name
+    return name
+end
+
+-- Spec groups (sorted) that use this set as their default.
+function TRD:DefaultSpecsFor(name)
+    local out = {}
+    for group = 1, 2 do
+        if name and self:GetSpecSetName(group) == name then out[#out + 1] = group end
+    end
+    return out
+end
+
+-- The ground set: the default of the active spec.
+function TRD:GetGroundSetName()
+    return self:GetSpecSetName(DefaultGroup())
 end
 
 function TRD:GetRidingSetName()
@@ -197,10 +213,6 @@ end
 
 function TRD:EnsureMinimumSets()
     self.db.sets = self.db.sets or {}
-    self.db.setSpecs = self.db.setSpecs or {}
-    for name in pairs(self.db.setSpecs) do
-        if not self.db.sets[name] or name == self.db.ridingSetName then self.db.setSpecs[name] = nil end
-    end
     self.db.setOrder = self.db.setOrder or {}
 
     local defaults = {
@@ -220,6 +232,25 @@ function TRD:EnsureMinimumSets()
     end
     if not self.db.defaultGroundSet or not self.db.sets[self.db.defaultGroundSet] or self.db.defaultGroundSet == self.db.ridingSetName then
         self.db.defaultGroundSet = "PvP"
+    end
+
+    -- 0.7.0 migration: a set tied to a spec becomes that spec's default; a
+    -- spec with no tied set keeps the old single Default set.
+    self.db.specDefaults = self.db.specDefaults or {}
+    if type(self.db.setSpecs) == "table" then
+        for name, group in pairs(self.db.setSpecs) do
+            if (group == 1 or group == 2) and not ValidGroundSet(self.db, self.db.specDefaults[group])
+                and ValidGroundSet(self.db, name) then
+                self.db.specDefaults[group] = name
+            end
+        end
+        self.db.setSpecs = nil
+    end
+    for group = 1, 2 do
+        if not ValidGroundSet(self.db, self.db.specDefaults[group]) then
+            self.db.specDefaults[group] = ValidGroundSet(self.db, self.db.defaultGroundSet)
+        end
+        self:GetSpecSetName(group)
     end
 end
 
@@ -272,9 +303,6 @@ function TRD:SaveSet(name)
     self.db.sets[name] = CaptureCurrentSet()
     EnsureSetInOrder(name)
     self.db.selectedSet = name
-    if name ~= self.db.ridingSetName and (not self.db.defaultGroundSet or self.db.defaultGroundSet == "") then
-        self.db.defaultGroundSet = name
-    end
     self:RefreshUI()
     Chat(name .. " set saved.")
 end
@@ -477,60 +505,42 @@ function TRD:DeleteSelectedSet()
         Chat("Can't delete the Riding set.")
         return
     end
-    if name == self.db.defaultGroundSet then
-        Chat("Pick another default set first.")
+    if #self:DefaultSpecsFor(name) > 0 then
+        Chat(name .. " is a spec default. Make another set the default for that spec first.")
         return
     end
     self.db.sets[name] = nil
-    self.db.setSpecs[name] = nil
+    if self.db.defaultGroundSet == name then self.db.defaultGroundSet = nil end
     RemoveFromOrder(name)
     self.db.selectedSet = self:GetGroundSetName() or self.db.ridingSetName
     self:RefreshUI()
     Chat(name .. " deleted.")
 end
 
-function TRD:SetSelectedAsDefault(flag)
-    local name = self:GetSelectedSetName()
-    if not name or name == self.db.ridingSetName then
-        self.ui.defaultCheck:SetChecked(false)
-        return
-    end
-    if flag then
-        self.db.defaultGroundSet = name
-        Chat(name .. " is now your default set after riding/combat.")
-    else
-        self.ui.defaultCheck:SetChecked(true)
-        return
-    end
-    self:RefreshUI()
-end
-
--- Tie the selected set to a spec (1/2). One set per spec; checking a spec on
--- this set moves it off any other set. Riding can't be tied.
-function TRD:SetSelectedSpec(group, flag)
+-- Make the selected set the default (after riding/dismount/combat) for a
+-- spec (1 = Primary, 2 = Secondary). Each spec always has exactly one default,
+-- so unchecking is refused; check it on another set instead.
+function TRD:SetSelectedDefault(group, flag)
     local name = self:GetSelectedSetName()
     if not name or name == self.db.ridingSetName or not SPEC_LABELS[group] then
         self:RefreshUI()
         return
     end
     if flag then
-        for other, g in pairs(self.db.setSpecs) do
-            if g == group then self.db.setSpecs[other] = nil end
-        end
-        self.db.setSpecs[name] = group
-        Chat(name .. " is tied to your " .. SPEC_LABELS[group] .. " spec.")
-        if ActiveSpecGroup() == group then self:ApplySpecSet(true) end
-    elseif self.db.setSpecs[name] == group then
-        self.db.setSpecs[name] = nil
-        Chat(name .. " is no longer tied to a spec.")
+        self.db.specDefaults[group] = name
+        if group == 1 then self.db.defaultGroundSet = name end
+        Chat(name .. " is now your " .. SPEC_LABELS[group] .. " spec default.")
+        if DefaultGroup() == group then self:ApplySpecSet(true) end
+    elseif self:GetSpecSetName(group) == name then
+        Chat("Each spec needs a default. Check " .. SPEC_LABELS[group] .. " spec on another set instead.")
     end
     self:RefreshUI()
 end
 
--- Equip the set tied to the active spec. Mounted with auto swap on: the set
--- becomes the dismount set instead. In combat: queued until combat ends.
+-- Equip the active spec's default. Mounted with auto swap on: it becomes the
+-- dismount set instead. In combat: queued until combat ends.
 function TRD:ApplySpecSet(quiet)
-    local group = ActiveSpecGroup()
+    local group = DefaultGroup()
     local name = self:GetSpecSetName(group)
     if not name then return false end
     if VMAPI.UnitIsDeadOrGhost("player") or VMAPI.UnitOnTaxi("player") then return false end
@@ -686,15 +696,27 @@ function TRD:CreateUI()
     rulesTitle:SetText("AUTOMATIC SWAP")
     rulesTitle:SetTextColor(0.88, 0.80, 0.98)
 
-    local defaultCheck = MakeCheckbox(rightPanel, "Default after dismount / combat")
-    defaultCheck:SetPoint("TOPLEFT", 10, -188)
-    defaultCheck:SetScript("OnClick", function(btn)
-        TRD:SetSelectedAsDefault(btn:GetChecked())
+    local defaultLabel = rightPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    defaultLabel:SetPoint("TOPLEFT", 14, -190)
+    defaultLabel:SetText("Default after dismount / combat for:")
+    defaultLabel:SetTextColor(0.84, 0.78, 0.90)
+
+    local primaryCheck = MakeCheckbox(rightPanel, "Primary spec")
+    primaryCheck:SetPoint("TOPLEFT", 10, -206)
+    primaryCheck:SetScript("OnClick", function(btn)
+        TRD:SetSelectedDefault(1, btn:GetChecked() and true or false)
     end)
-    f.defaultCheck = defaultCheck
+    f.primaryCheck = primaryCheck
+
+    local secondaryCheck = MakeCheckbox(rightPanel, "Secondary spec")
+    secondaryCheck:SetPoint("TOPLEFT", 140, -206)
+    secondaryCheck:SetScript("OnClick", function(btn)
+        TRD:SetSelectedDefault(2, btn:GetChecked() and true or false)
+    end)
+    f.secondaryCheck = secondaryCheck
 
     local autoCheck = MakeCheckbox(rightPanel, "Equip Riding while mounted")
-    autoCheck:SetPoint("TOPLEFT", 10, -216)
+    autoCheck:SetPoint("TOPLEFT", 10, -240)
     autoCheck:SetScript("OnClick", function(btn)
         TRD.db.enabled = btn:GetChecked() and true or false
         TRD.db.pendingMode = nil
@@ -705,25 +727,11 @@ function TRD:CreateUI()
     f.autoCheck = autoCheck
 
     local notes = rightPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    local primaryCheck = MakeCheckbox(rightPanel, "Primary spec")
-    primaryCheck:SetPoint("TOPLEFT", 10, -244)
-    primaryCheck:SetScript("OnClick", function(btn)
-        TRD:SetSelectedSpec(1, btn:GetChecked() and true or false)
-    end)
-    f.primaryCheck = primaryCheck
-
-    local secondaryCheck = MakeCheckbox(rightPanel, "Secondary spec")
-    secondaryCheck:SetPoint("TOPLEFT", 140, -244)
-    secondaryCheck:SetScript("OnClick", function(btn)
-        TRD:SetSelectedSpec(2, btn:GetChecked() and true or false)
-    end)
-    f.secondaryCheck = secondaryCheck
-
-    notes:SetPoint("TOPLEFT", 12, -278)
+    notes:SetPoint("TOPLEFT", 12, -276)
     notes:SetPoint("RIGHT", rightPanel, "RIGHT", -12, 0)
     notes:SetJustifyH("LEFT")
     notes:SetJustifyV("TOP")
-    notes:SetText("Riding is always the mounted set. A set tied to a spec equips when you switch to that spec and returns after riding; otherwise your default set returns. If combat blocks a swap, it applies the instant combat ends.")
+    notes:SetText("Riding is always the mounted set. Each spec has its own default: it equips when you switch to that spec and returns after riding or combat. One set can be the default for both. If combat blocks a swap, it applies the instant combat ends.")
     notes:SetTextColor(0.74, 0.69, 0.82)
 
     local status = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -756,12 +764,9 @@ function TRD:RefreshUI()
             if name == ridingName then
                 suffix = "  |cFFB56CFF• MOUNT|r"
             else
-                local spec = self.db.setSpecs[name]
-                if spec then
-                    suffix = "  |cFFFFD86B• SPEC " .. spec .. "|r"
-                end
-                if name == self.db.defaultGroundSet then
-                    suffix = suffix .. "  |cFF63E6A6• DEFAULT|r"
+                local specs = self:DefaultSpecsFor(name)
+                if #specs > 0 then
+                    suffix = "  |cFF63E6A6• SPEC " .. table.concat(specs, "+") .. "|r"
                 end
             end
             row.text:SetText(name .. suffix)
@@ -785,15 +790,15 @@ function TRD:RefreshUI()
     if selected then
         local count = TableCount(self.db.sets[selected])
         local desc
-        local spec = self.db.setSpecs[selected]
+        local specs = self:DefaultSpecsFor(selected)
         if selected == ridingName then
             desc = "Mounted gear set. This equips whenever you mount."
-        elseif spec then
-            desc = "Tied to " .. SPEC_LABELS[spec] .. " spec. Equips when you switch to it and returns after riding while it's active."
-        elseif selected == self.db.defaultGroundSet then
-            desc = "Default grounded set. This returns after riding, dismounting, or combat reconciliation."
+        elseif #specs == 2 then
+            desc = "Default for both specs. Returns after riding or combat."
+        elseif #specs == 1 then
+            desc = "Default for " .. SPEC_LABELS[specs[1]] .. " spec. Equips when you switch to it and returns after riding or combat."
         else
-            desc = "Saved manual gear set. Check Default below if you want this to return after riding."
+            desc = "Saved manual gear set. Check a spec below to make it that spec's default."
         end
         self.ui.summary:SetText("|cFFFFD86B" .. count .. " saved slots|r\n" .. desc)
     else
@@ -801,23 +806,14 @@ function TRD:RefreshUI()
     end
 
     local canBeDefault = selected and selected ~= ridingName
-    local isDefault = canBeDefault and selected == self.db.defaultGroundSet
-    self.ui.defaultCheck:SetChecked(isDefault and true or false)
-    self.ui.defaultCheck:SetEnabled(canBeDefault and true or false)
-    if canBeDefault then
-        self.ui.defaultCheck.label:SetTextColor(0.84, 0.78, 0.90)
-    else
-        self.ui.defaultCheck.label:SetTextColor(0.45, 0.45, 0.45)
-    end
-
     self.ui.autoCheck:SetChecked(self.db.enabled)
 
-    local canSpec = canBeDefault and ActiveSpecGroup() ~= nil
-    local tied = selected and self.db.setSpecs[selected]
+    local hasDualSpec = ActiveSpecGroup() ~= nil
     for group, check in pairs({ [1] = self.ui.primaryCheck, [2] = self.ui.secondaryCheck }) do
-        check:SetChecked(canSpec and tied == group or false)
-        check:SetEnabled(canSpec and true or false)
-        if canSpec then
+        local usable = canBeDefault and (group == 1 or hasDualSpec)
+        check:SetChecked(canBeDefault and self:GetSpecSetName(group) == selected or false)
+        check:SetEnabled(usable and true or false)
+        if usable then
             check.label:SetTextColor(0.84, 0.78, 0.90)
         else
             check.label:SetTextColor(0.45, 0.45, 0.45)
@@ -836,7 +832,7 @@ function TRD:RefreshUI()
         status = "|cFFB56CFFMounted:|r Riding active   |cFF6E5A7F•|r   Dismount → " .. (defaultGround or "None")
     else
         local group = ActiveSpecGroup()
-        local specTag = (group and self:GetSpecSetName(group) == defaultGround) and ("  (" .. SPEC_LABELS[group] .. " spec)") or ""
+        local specTag = group and ("  (" .. SPEC_LABELS[group] .. " spec)") or ""
         status = "|cFF63E6A6Grounded:|r " .. (defaultGround or "None") .. " active" .. specTag
     end
     self.ui.status:SetText(status)
@@ -936,8 +932,9 @@ StaticPopupDialogs.TRD_RENAME_SET = {
         end
         TRD.db.sets[newName] = TRD.db.sets[oldName]
         TRD.db.sets[oldName] = nil
-        TRD.db.setSpecs[newName] = TRD.db.setSpecs[oldName]
-        TRD.db.setSpecs[oldName] = nil
+        for group = 1, 2 do
+            if TRD.db.specDefaults[group] == oldName then TRD.db.specDefaults[group] = newName end
+        end
         for i, name in ipairs(TRD.db.setOrder) do
             if name == oldName then
                 TRD.db.setOrder[i] = newName
@@ -1019,8 +1016,8 @@ function TRD:SetsUsingItem(link)
         seen[name] = true
         for _, slot in ipairs(SLOT_IDS) do
             if ItemID(set[slot]) == id then
-                local spec = self.db.setSpecs and self.db.setSpecs[name]
-                names[#names + 1] = spec and (name .. " (Spec " .. spec .. ")") or name
+                local specs = self:DefaultSpecsFor(name)
+                names[#names + 1] = #specs > 0 and (name .. " (Spec " .. table.concat(specs, "+") .. ")") or name
                 return
             end
         end

@@ -129,63 +129,89 @@ gear:QueueGearRecheck(); timers[#timers].fn()
 eq(TEST_EQUIP_ATTEMPTS,attempts,"gear retry equipped in combat")
 TEST_IN_COMBAT=false
 
--- Gear sets tied to Primary/Secondary spec: switching spec equips the tied
--- set, dismount/combat return to it, one set per spec, rename/delete follow.
+-- 0.7.0: the Default set is per spec (Primary / Secondary). Switching spec
+-- equips that spec's default, dismount/combat return to it, one set can be the
+-- default for both, every spec always has one, rename/delete follow.
 TEST_SPEC_GROUP=1
 GetActiveTalentGroup=function() return TEST_SPEC_GROUP end
 gear.db.sets.Holy={[1]="item:201"}; gear.db.sets.Shadow={[1]="item:202"}
-gear.db.selectedSet="Holy"; gear:SetSelectedSpec(1,true)
-gear.db.selectedSet="Shadow"; gear:SetSelectedSpec(2,true)
-eq(gear.db.setSpecs.Holy,1,"Holy not tied to Primary")
-eq(gear.db.setSpecs.Shadow,2,"Shadow not tied to Secondary")
-eq(gear:GetGroundSetName(),"Holy","Primary spec set not the ground set")
+gear.db.selectedSet="Holy"; gear:SetSelectedDefault(1,true)
+gear.db.selectedSet="Shadow"; gear:SetSelectedDefault(2,true)
+eq(gear.db.specDefaults[1],"Holy","Holy not Primary default")
+eq(gear.db.specDefaults[2],"Shadow","Shadow not Secondary default")
+eq(gear:GetGroundSetName(),"Holy","Primary default not the ground set")
 gear.lastSpecGroup=1
 TEST_SPEC_GROUP=2; gear:GetScript("OnEvent")(gear,"ACTIVE_TALENT_GROUP_CHANGED")
 eq(TEST_INVENTORY[1],"item:202","Secondary spec did not equip Shadow")
+eq(gear:GetGroundSetName(),"Shadow","Secondary default not the ground set")
 TEST_SPEC_GROUP=1; gear:GetScript("OnEvent")(gear,"ACTIVE_TALENT_GROUP_CHANGED")
 eq(TEST_INVENTORY[1],"item:201","Primary spec did not equip Holy")
 gear:GetScript("OnEvent")(gear,"PLAYER_TALENT_UPDATE")
 eq(TEST_INVENTORY[1],"item:201","talent update without a spec change swapped gear")
-gear.db.selectedSet="PvP"; gear:SetSelectedSpec(1,true)
-eq(gear.db.setSpecs.PvP,1,"PvP not tied to Primary"); eq(gear.db.setSpecs.Holy,nil,"two sets tied to Primary")
-eq(TEST_INVENTORY[1],"item:123","tying the active spec did not equip the set")
-gear.db.selectedSet="Riding"; gear:SetSelectedSpec(2,true)
-eq(gear.db.setSpecs.Riding,nil,"Riding was tied to a spec")
-eq(gear.db.defaultGroundSet,"PvP","spec tie changed the checked default")
+gear.db.selectedSet="PvP"; gear:SetSelectedDefault(1,true)
+eq(gear.db.specDefaults[1],"PvP","PvP not Primary default")
+eq(TEST_INVENTORY[1],"item:123","defaulting the active spec did not equip the set")
+gear.db.selectedSet="PvP"; gear:SetSelectedDefault(1,false)
+eq(gear.db.specDefaults[1],"PvP","unchecking left Primary with no default")
+gear.db.selectedSet="PvP"; gear:SetSelectedDefault(2,true)
+eq(gear.db.specDefaults[2],"PvP","one set can't be default for both specs")
+eq(gear:SetsUsingItem(123),"PvP (Spec 1+2)","both-spec tooltip tag")
+gear.db.selectedSet="Shadow"; gear:SetSelectedDefault(2,true)
+gear.db.selectedSet="Riding"; gear:SetSelectedDefault(2,true)
+eq(gear.db.specDefaults[2],"Shadow","Riding became a spec default")
 TEST_IN_COMBAT=true; TEST_SPEC_GROUP=2
 gear:GetScript("OnEvent")(gear,"PLAYER_REGEN_DISABLED")
-eq(gear.db.pendingGroundSet,"Shadow","combat did not queue the spec set")
+eq(gear.db.pendingGroundSet,"Shadow","combat did not queue the spec default")
 TEST_IN_COMBAT=false; gear:GetScript("OnEvent")(gear,"PLAYER_REGEN_ENABLED")
-eq(TEST_INVENTORY[1],"item:202","combat end did not restore the spec set")
+eq(TEST_INVENTORY[1],"item:202","combat end did not restore the spec default")
 -- 1.2.32: tooltips name the sets an item belongs to (by item ID, set order, spec tag).
 do
-    local saved,order=gear.db.sets,gear.db.setOrder
+    local saved,order,defs=gear.db.sets,gear.db.setOrder,gear.db.specDefaults
     gear.db.sets={PvP={[2]="item:500:0:0"},Holy={[2]="item:500"},Shadow={[2]="item:600"},Riding={}}
     gear.db.setOrder={"PvP","Holy","Shadow","Riding"}
-    local specs=gear.db.setSpecs; gear.db.setSpecs={Shadow=2}
-    eq(gear:SetsUsingItem("|cffffffff|Hitem:500:0:0:0|h[Courier's Clasp]|h|r"),"PvP, Holy","shared item sets")
+    gear.db.specDefaults={[1]="Holy",[2]="Shadow"}
+    eq(gear:SetsUsingItem("|cffffffff|Hitem:500:0:0:0|h[Courier's Clasp]|h|r"),"PvP, Holy (Spec 1)","shared item sets")
     eq(gear:SetsUsingItem(600),"Shadow (Spec 2)","spec tag / item ID lookup")
     eq(gear:SetsUsingItem("item:999"),nil,"item in no set")
     local lines={}
     local tip={AddLine=function(_,t) lines[#lines+1]=t end,GetItem=function() return "Clasp","item:600" end}
     gear:AddTooltipSets(tip); gear:AddTooltipSets(tip)
     eq(#lines,1,"tooltip line added once"); assert(lines[1]:find("Shadow (Spec 2)",1,true),"tooltip text: "..tostring(lines[1]))
-    gear.db.sets=saved; gear.db.setSpecs=specs; gear.db.setOrder=order
+    gear.db.sets=saved; gear.db.specDefaults=defs; gear.db.setOrder=order
 end
 gear.renameSourceSet="Shadow"
 local box={GetText=function() return "Void" end}
 StaticPopupDialogs.TRD_RENAME_SET.OnAccept({EditBox=box})
-eq(gear.db.setSpecs.Void,2,"rename lost the spec tie"); eq(gear.db.setSpecs.Shadow,nil,"rename left old tie")
+eq(gear.db.specDefaults[2],"Void","rename lost the spec default")
 gear.db.selectedSet="Void"; gear:DeleteSelectedSet()
-eq(gear.db.setSpecs.Void,nil,"delete kept the spec tie")
-eq(gear:GetGroundSetName(),"PvP","no spec set did not fall back to default")
+assert(gear.db.sets.Void,"deleted a set that is a spec default")
+gear.db.selectedSet="Holy"; gear:SetSelectedDefault(2,true)
+gear.db.selectedSet="Void"; gear:DeleteSelectedSet()
+assert(not gear.db.sets.Void,"non-default set not deleted")
+TEST_SPEC_GROUP=1
+eq(gear:GetGroundSetName(),"PvP","Primary default lost")
 GetActiveTalentGroup=nil
-eq(gear:GetGroundSetName(),"PvP","missing spec API broke ground set")
+eq(gear:GetGroundSetName(),"PvP","missing spec API broke ground set (uses Primary default)")
 gear:RefreshUI()
+-- Migration from 0.6.x: spec-tied sets become that spec's default; a spec with no
+-- tied set keeps the old single Default.
+do
+    local db=gear.db
+    gear.db={sets={PvP={},Holy={},Shadow={},Riding={}},setOrder={"PvP","Holy","Shadow","Riding"},
+        ridingSetName="Riding",defaultGroundSet="Holy",setSpecs={Shadow=1,Holy=2}}
+    gear:EnsureMinimumSets()
+    eq(gear.db.specDefaults[1],"Shadow","migrate Primary"); eq(gear.db.specDefaults[2],"Holy","migrate Secondary")
+    eq(gear.db.setSpecs,nil,"old setSpecs kept")
+    gear.db={sets={PvP={},Holy={},Shadow={},Riding={}},setOrder={"PvP","Holy","Shadow","Riding"},
+        ridingSetName="Riding",defaultGroundSet="PvP",setSpecs={Shadow=2}}
+    gear:EnsureMinimumSets()
+    eq(gear.db.specDefaults[1],"PvP","migrate untied Primary"); eq(gear.db.specDefaults[2],"Shadow","migrate tied Secondary")
+    gear.db=db
+end
 
 RaidNotice_AddMessage=oldNotice; PlaySound=oldSound; DEFAULT_CHAT_FRAME.AddMessage=oldChat
 C_ChatInfo.SendAddonMessage=oldSend; C_Timer.After=oldAfter
-print("PASS: Distract removal, full-name KOS/privacy, pairing upgrade, popup control, frame layering, post-Sap gear recovery and spec-tied gear sets")
+print("PASS: Distract removal, full-name KOS/privacy, pairing upgrade, popup control, frame layering, post-Sap gear recovery and per-spec default gear sets")
 -- 1.2.33: MC auto marking removed. Nothing in MCMarks reacts to events or runs on a
 -- timer; only /vmc marks, once.
 do
