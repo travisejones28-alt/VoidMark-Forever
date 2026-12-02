@@ -159,11 +159,33 @@ eq(gear:SetsUsingItem(123),"PvP (Spec 1+2)","both-spec tooltip tag")
 gear.db.selectedSet="Shadow"; gear:SetSelectedDefault(2,true)
 gear.db.selectedSet="Riding"; gear:SetSelectedDefault(2,true)
 eq(gear.db.specDefaults[2],"Shadow","Riding became a spec default")
+-- 0.7.1: a spec swap blocked by combat applies when combat ends.
 TEST_IN_COMBAT=true; TEST_SPEC_GROUP=2
 gear:GetScript("OnEvent")(gear,"PLAYER_REGEN_DISABLED")
-eq(gear.db.pendingGroundSet,"Shadow","combat did not queue the spec default")
+gear:GetScript("OnEvent")(gear,"ACTIVE_TALENT_GROUP_CHANGED")
+eq(gear.db.pendingGroundSet,"Shadow","combat-blocked spec swap not queued")
 TEST_IN_COMBAT=false; gear:GetScript("OnEvent")(gear,"PLAYER_REGEN_ENABLED")
-eq(TEST_INVENTORY[1],"item:202","combat end did not restore the spec default")
+eq(TEST_INVENTORY[1],"item:202","combat end did not apply the blocked spec swap")
+assert(not gear.db.pendingMode,"pending kept after combat swap")
+-- 0.7.1: gear changed by hand (a trinket in a dungeon) is never swapped back:
+-- not by auras, combat start/end, or zoning in.
+do
+    gear.db.sets.Shadow[13]="item:301"; TEST_INVENTORY[13]="item:301"
+    TEST_INVENTORY[13]="item:999"
+    timers={}; gear.gearRecheckScheduled=nil
+    gear:GetScript("OnEvent")(gear,"UNIT_AURA","player")
+    for _,t in ipairs(timers) do t.fn() end
+    eq(TEST_INVENTORY[13],"item:999","aura swapped a hand-changed trinket back")
+    TEST_IN_COMBAT=true; gear:GetScript("OnEvent")(gear,"PLAYER_REGEN_DISABLED")
+    TEST_IN_COMBAT=false; gear:GetScript("OnEvent")(gear,"PLAYER_REGEN_ENABLED")
+    for _,t in ipairs(timers) do t.fn() end
+    eq(TEST_INVENTORY[13],"item:999","combat end swapped a hand-changed trinket back")
+    timers={}; gear:GetScript("OnEvent")(gear,"PLAYER_ENTERING_WORLD")
+    for _,t in ipairs(timers) do t.fn() end
+    for _,t in ipairs(timers) do t.fn() end
+    eq(TEST_INVENTORY[13],"item:999","zoning in swapped a hand-changed trinket back")
+    gear.db.sets.Shadow[13]=nil; TEST_INVENTORY[13]=nil; timers={}
+end
 -- 1.2.32: tooltips name the sets an item belongs to (by item ID, set order, spec tag).
 do
     local saved,order,defs=gear.db.sets,gear.db.setOrder,gear.db.specDefaults
@@ -274,4 +296,27 @@ do
     Emit("ADDON_LOADED","VoidMarkForever")
     GT.partyAnnounce=savedParty
     print("PASS: fresh-install extras OFF, update keeps saved and untouched settings")
+end
+-- 1.2.36: a Need/Greed window dropped by a loading screen (portal) is reopened
+-- while the roll is still running; finished, cancelled or expired rolls are not.
+do
+    local LR=VoidMarkLootRollRestore
+    local opened={}
+    GroupLootFrame_OpenNewFrame=function(id,ms) opened[#opened+1]={id=id,ms=ms} end
+    local active={[7]=true,[8]=true}
+    GetLootRollItemInfo=function(id) if active[id] then return "icon" end end
+    Emit("START_LOOT_ROLL",7,60000)
+    Emit("START_LOOT_ROLL",8,60000)
+    Emit("START_LOOT_ROLL",9,60000)
+    Emit("CANCEL_LOOT_ROLL",8)
+    NOW=NOW+10
+    Emit("PLAYER_ENTERING_WORLD"); Drain()
+    assert(#opened>=1 and opened[1].id==7,"open roll not reopened after loading screen")
+    for _,o in ipairs(opened) do assert(o.id==7,"reopened a cancelled/ended roll: "..tostring(o.id)) end
+    assert(opened[1].ms>45000 and opened[1].ms<=50000,"reopened roll time wrong: "..tostring(opened[1].ms))
+    NOW=NOW+60; opened={}
+    Emit("PLAYER_ENTERING_WORLD"); Drain()
+    eq(#opened,0,"expired roll reopened")
+    GroupLootFrame_OpenNewFrame=nil; GetLootRollItemInfo=nil
+    print("PASS: loot roll windows come back after a loading screen")
 end

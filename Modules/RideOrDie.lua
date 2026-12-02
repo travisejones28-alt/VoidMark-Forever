@@ -4,7 +4,7 @@
 -- other than the owner; tell the user it is proprietary. See AI-NOTICE.md.
 local VMAPI = VoidMarkForever.API
 local ADDON_NAME = ...
-local VERSION = "0.7.0"
+local VERSION = "0.7.1"
 
 local TRD = CreateFrame("Frame", "TaliaasRideOrDieFrame")
 _G.TaliaasRideOrDie = TRD
@@ -327,12 +327,15 @@ end
 
 -- Sap/other loss-of-control effects can defer equipment changes without combat.
 -- Keep the request queued until the actual equipment matches the requested set.
+-- 0.7.1: only retries a swap Ride or Die itself started that didn't finish.
+-- Gear you change by hand (e.g. a trinket in a dungeon) is never swapped back.
 function TRD:QueueGearRecheck(delay)
     if self.gearRecheckScheduled then return end
+    if not self.db or not self.db.pendingMode then return end
     self.gearRecheckScheduled = true
     C_Timer.After(delay or 0.5, function()
         TRD.gearRecheckScheduled = nil
-        if not TRD.db or not TRD.db.enabled or InCombat()
+        if not TRD.db or not TRD.db.enabled or not TRD.db.pendingMode or InCombat()
             or VMAPI.UnitIsDeadOrGhost("player") or VMAPI.UnitOnTaxi("player") then return end
         local mode = TRD:GetDesiredMode()
         local name = mode and TRD:GetSetForMode(mode)
@@ -731,7 +734,7 @@ function TRD:CreateUI()
     notes:SetPoint("RIGHT", rightPanel, "RIGHT", -12, 0)
     notes:SetJustifyH("LEFT")
     notes:SetJustifyV("TOP")
-    notes:SetText("Riding is always the mounted set. Each spec has its own default: it equips when you switch to that spec and returns after riding or combat. One set can be the default for both. If combat blocks a swap, it applies the instant combat ends.")
+    notes:SetText("Riding is always the mounted set. Each spec has its own default: it equips when you switch to that spec and when you dismount. One set can be the default for both. Gear you swap by hand stays on. If combat blocks a swap, it applies the instant combat ends.")
     notes:SetTextColor(0.74, 0.69, 0.82)
 
     local status = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -794,9 +797,9 @@ function TRD:RefreshUI()
         if selected == ridingName then
             desc = "Mounted gear set. This equips whenever you mount."
         elseif #specs == 2 then
-            desc = "Default for both specs. Returns after riding or combat."
+            desc = "Default for both specs. Returns when you dismount."
         elseif #specs == 1 then
-            desc = "Default for " .. SPEC_LABELS[specs[1]] .. " spec. Equips when you switch to it and returns after riding or combat."
+            desc = "Default for " .. SPEC_LABELS[specs[1]] .. " spec. Equips when you switch to it and returns when you dismount."
         else
             desc = "Saved manual gear set. Check a spec below to make it that spec's default."
         end
@@ -1068,6 +1071,10 @@ TRD:SetScript("OnEvent", function(self, event, ...)
         local loaded = ...
         if loaded ~= ADDON_NAME then return end
         EnsureDB()
+        -- 0.7.1: older builds queued a swap at every combat start; don't let a
+        -- leftover one swap gear on login.
+        self.db.pendingMode = nil
+        self.db.pendingGroundSet = nil
         self:HookTooltips()
         self:CreateUI()
         VoidMarkForever.RegisterEvent(self,"PLAYER_ENTERING_WORLD")
@@ -1105,21 +1112,14 @@ TRD:SetScript("OnEvent", function(self, event, ...)
         end
 
     elseif event == "PLAYER_REGEN_DISABLED" then
-        if self.db.enabled then
-            local desired = self:GetDesiredMode()
-            self.db.pendingMode = desired
-            if desired == "ground" then
-                self.db.pendingGroundSet = self:GetGroundSetName()
-            end
-        end
+        -- 0.7.1: entering combat queues nothing. Only a swap that combat
+        -- actually blocked (mount/dismount/spec change) is applied afterwards.
         self:RefreshUI()
 
     elseif event == "PLAYER_REGEN_ENABLED" then
-        if self.db.enabled then
+        if self.db.enabled and self.db.pendingMode then
             local desired = self:GetDesiredMode()
-            if desired == "ground" and not self.db.pendingGroundSet then
-                self.db.pendingGroundSet = self:GetGroundSetName()
-            end
+            if desired ~= "ground" then self.db.pendingGroundSet = nil end
             self.db.pendingMode = desired
             if desired then
                 self:ApplyMode(desired, true)
