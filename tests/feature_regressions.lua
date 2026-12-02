@@ -159,11 +159,33 @@ eq(gear:SetsUsingItem(123),"PvP (Spec 1+2)","both-spec tooltip tag")
 gear.db.selectedSet="Shadow"; gear:SetSelectedDefault(2,true)
 gear.db.selectedSet="Riding"; gear:SetSelectedDefault(2,true)
 eq(gear.db.specDefaults[2],"Shadow","Riding became a spec default")
+-- 0.7.1: a spec swap blocked by combat applies when combat ends.
 TEST_IN_COMBAT=true; TEST_SPEC_GROUP=2
 gear:GetScript("OnEvent")(gear,"PLAYER_REGEN_DISABLED")
-eq(gear.db.pendingGroundSet,"Shadow","combat did not queue the spec default")
+gear:GetScript("OnEvent")(gear,"ACTIVE_TALENT_GROUP_CHANGED")
+eq(gear.db.pendingGroundSet,"Shadow","combat-blocked spec swap not queued")
 TEST_IN_COMBAT=false; gear:GetScript("OnEvent")(gear,"PLAYER_REGEN_ENABLED")
-eq(TEST_INVENTORY[1],"item:202","combat end did not restore the spec default")
+eq(TEST_INVENTORY[1],"item:202","combat end did not apply the blocked spec swap")
+assert(not gear.db.pendingMode,"pending kept after combat swap")
+-- 0.7.1: gear changed by hand (a trinket in a dungeon) is never swapped back:
+-- not by auras, combat start/end, or zoning in.
+do
+    gear.db.sets.Shadow[13]="item:301"; TEST_INVENTORY[13]="item:301"
+    TEST_INVENTORY[13]="item:999"
+    timers={}; gear.gearRecheckScheduled=nil
+    gear:GetScript("OnEvent")(gear,"UNIT_AURA","player")
+    for _,t in ipairs(timers) do t.fn() end
+    eq(TEST_INVENTORY[13],"item:999","aura swapped a hand-changed trinket back")
+    TEST_IN_COMBAT=true; gear:GetScript("OnEvent")(gear,"PLAYER_REGEN_DISABLED")
+    TEST_IN_COMBAT=false; gear:GetScript("OnEvent")(gear,"PLAYER_REGEN_ENABLED")
+    for _,t in ipairs(timers) do t.fn() end
+    eq(TEST_INVENTORY[13],"item:999","combat end swapped a hand-changed trinket back")
+    timers={}; gear:GetScript("OnEvent")(gear,"PLAYER_ENTERING_WORLD")
+    for _,t in ipairs(timers) do t.fn() end
+    for _,t in ipairs(timers) do t.fn() end
+    eq(TEST_INVENTORY[13],"item:999","zoning in swapped a hand-changed trinket back")
+    gear.db.sets.Shadow[13]=nil; TEST_INVENTORY[13]=nil; timers={}
+end
 -- 1.2.32: tooltips name the sets an item belongs to (by item ID, set order, spec tag).
 do
     local saved,order,defs=gear.db.sets,gear.db.setOrder,gear.db.specDefaults
