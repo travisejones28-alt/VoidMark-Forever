@@ -297,3 +297,26 @@ do
     GT.partyAnnounce=savedParty
     print("PASS: fresh-install extras OFF, update keeps saved and untouched settings")
 end
+-- 1.2.36: a Need/Greed window dropped by a loading screen (portal) is reopened
+-- while the roll is still running; finished, cancelled or expired rolls are not.
+do
+    local LR=VoidMarkLootRollRestore
+    local opened={}
+    GroupLootFrame_OpenNewFrame=function(id,ms) opened[#opened+1]={id=id,ms=ms} end
+    local active={[7]=true,[8]=true}
+    GetLootRollItemInfo=function(id) if active[id] then return "icon" end end
+    Emit("START_LOOT_ROLL",7,60000)
+    Emit("START_LOOT_ROLL",8,60000)
+    Emit("START_LOOT_ROLL",9,60000)
+    Emit("CANCEL_LOOT_ROLL",8)
+    NOW=NOW+10
+    Emit("PLAYER_ENTERING_WORLD"); Drain()
+    assert(#opened>=1 and opened[1].id==7,"open roll not reopened after loading screen")
+    for _,o in ipairs(opened) do assert(o.id==7,"reopened a cancelled/ended roll: "..tostring(o.id)) end
+    assert(opened[1].ms>45000 and opened[1].ms<=50000,"reopened roll time wrong: "..tostring(opened[1].ms))
+    NOW=NOW+60; opened={}
+    Emit("PLAYER_ENTERING_WORLD"); Drain()
+    eq(#opened,0,"expired roll reopened")
+    GroupLootFrame_OpenNewFrame=nil; GetLootRollItemInfo=nil
+    print("PASS: loot roll windows come back after a loading screen")
+end
