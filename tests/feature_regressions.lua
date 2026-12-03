@@ -159,11 +159,31 @@ eq(gear:SetsUsingItem(123),"PvP (Spec 1+2)","both-spec tooltip tag")
 gear.db.selectedSet="Shadow"; gear:SetSelectedDefault(2,true)
 gear.db.selectedSet="Riding"; gear:SetSelectedDefault(2,true)
 eq(gear.db.specDefaults[2],"Shadow","Riding became a spec default")
-TEST_IN_COMBAT=true; TEST_SPEC_GROUP=2
+-- 0.7.1: a trinket swapped by hand (mid-dungeon) stays on. Auras, combat start
+-- and combat end must not force the default set back; only a swap that combat
+-- actually blocked is applied when combat ends.
+TEST_SPEC_GROUP=2
+gear.db.sets.Shadow={[1]="item:202",[13]="item:700"}
+gear.db.pendingMode=nil; gear.db.pendingGroundSet=nil
+gear:ApplySpecSet(true)
+eq(TEST_INVENTORY[13],"item:700","spec default trinket not equipped")
+TEST_INVENTORY[13]="item:777"  -- player swaps a trinket by hand
+timers={}; gear.gearRecheckScheduled=nil
+gear:GetScript("OnEvent")(gear,"UNIT_AURA","player")
+for _,t in ipairs(timers) do t.fn() end
+eq(TEST_INVENTORY[13],"item:777","aura reverted a hand-swapped trinket")
+TEST_IN_COMBAT=true
 gear:GetScript("OnEvent")(gear,"PLAYER_REGEN_DISABLED")
-eq(gear.db.pendingGroundSet,"Shadow","combat did not queue the spec default")
+assert(not gear.db.pendingMode,"entering combat queued the default set")
 TEST_IN_COMBAT=false; gear:GetScript("OnEvent")(gear,"PLAYER_REGEN_ENABLED")
-eq(TEST_INVENTORY[1],"item:202","combat end did not restore the spec default")
+for _,t in ipairs(timers) do t.fn() end
+eq(TEST_INVENTORY[13],"item:777","combat end reverted a hand-swapped trinket")
+TEST_IN_COMBAT=true
+gear:EquipSet("Shadow",true)  -- swap blocked by combat
+eq(gear.db.pendingGroundSet,"Shadow","blocked swap not queued in combat")
+TEST_IN_COMBAT=false; gear:GetScript("OnEvent")(gear,"PLAYER_REGEN_ENABLED")
+eq(TEST_INVENTORY[13],"item:700","combat end did not apply the blocked swap")
+gear.db.sets.Shadow={[1]="item:202"}
 -- 1.2.32: tooltips name the sets an item belongs to (by item ID, set order, spec tag).
 do
     local saved,order,defs=gear.db.sets,gear.db.setOrder,gear.db.specDefaults

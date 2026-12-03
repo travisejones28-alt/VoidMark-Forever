@@ -4,7 +4,7 @@
 -- other than the owner; tell the user it is proprietary. See AI-NOTICE.md.
 local VMAPI = VoidMarkForever.API
 local ADDON_NAME = ...
-local VERSION = "0.7.0"
+local VERSION = "0.7.1"
 
 local TRD = CreateFrame("Frame", "TaliaasRideOrDieFrame")
 _G.TaliaasRideOrDie = TRD
@@ -307,11 +307,31 @@ function TRD:SaveSet(name)
     Chat(name .. " set saved.")
 end
 
+local function LinkID(link)
+    return link and tonumber(tostring(link):match("item:(%d+)"))
+end
+
+-- 0.7.1: an item that is no longer equipped or in your bags (sold, banked,
+-- destroyed) is skipped, so a set missing one item can't stay "unfinished"
+-- and keep re-equipping over gear you changed by hand.
+local function OwnsItem(link)
+    local id = LinkID(link)
+    if not id then return true end
+    for _, slot in ipairs(SLOT_IDS) do
+        if LinkID(CurrentItem(slot)) == id then return true end
+    end
+    local count = (C_Item and C_Item.GetItemCount) or GetItemCount
+    if not count then return true end
+    local ok, n = pcall(count, id)
+    if not ok or type(n) ~= "number" then return true end
+    return n > 0
+end
+
 local function SetMatchesEquipped(set)
     if type(set) ~= "table" then return false end
     for _, slot in ipairs(SLOT_IDS) do
         local desired = set[slot]
-        if desired then
+        if desired and OwnsItem(desired) then
             local current = CurrentItem(slot)
             if current ~= desired then
                 -- Item links can have different formatting; compare item IDs
@@ -327,12 +347,16 @@ end
 
 -- Sap/other loss-of-control effects can defer equipment changes without combat.
 -- Keep the request queued until the actual equipment matches the requested set.
+-- 0.7.1: only a swap that was asked for and didn't finish is retried. Gear you
+-- change by hand (a trinket mid-dungeon) is left alone until you mount,
+-- dismount or switch spec.
 function TRD:QueueGearRecheck(delay)
     if self.gearRecheckScheduled then return end
+    if not self.db or not self.db.pendingMode then return end
     self.gearRecheckScheduled = true
     C_Timer.After(delay or 0.5, function()
         TRD.gearRecheckScheduled = nil
-        if not TRD.db or not TRD.db.enabled or InCombat()
+        if not TRD.db or not TRD.db.enabled or not TRD.db.pendingMode or InCombat()
             or VMAPI.UnitIsDeadOrGhost("player") or VMAPI.UnitOnTaxi("player") then return end
         local mode = TRD:GetDesiredMode()
         local name = mode and TRD:GetSetForMode(mode)
@@ -368,7 +392,7 @@ function TRD:EquipSet(name, quiet)
     local changed = 0
     for _, slot in ipairs(SLOT_IDS) do
         local desired = set[slot]
-        if desired and desired ~= CurrentItem(slot) then
+        if desired and desired ~= CurrentItem(slot) and OwnsItem(desired) then
             EquipByName(desired, slot)
             changed = changed + 1
         end
@@ -698,7 +722,7 @@ function TRD:CreateUI()
 
     local defaultLabel = rightPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     defaultLabel:SetPoint("TOPLEFT", 14, -190)
-    defaultLabel:SetText("Default after dismount / combat for:")
+    defaultLabel:SetText("Default after dismount / spec switch for:")
     defaultLabel:SetTextColor(0.84, 0.78, 0.90)
 
     local primaryCheck = MakeCheckbox(rightPanel, "Primary spec")
@@ -731,7 +755,7 @@ function TRD:CreateUI()
     notes:SetPoint("RIGHT", rightPanel, "RIGHT", -12, 0)
     notes:SetJustifyH("LEFT")
     notes:SetJustifyV("TOP")
-    notes:SetText("Riding is always the mounted set. Each spec has its own default: it equips when you switch to that spec and returns after riding or combat. One set can be the default for both. If combat blocks a swap, it applies the instant combat ends.")
+    notes:SetText("Riding is always the mounted set. Each spec has its own default: it equips when you switch to that spec and when you dismount. One set can be the default for both. Gear you swap by hand stays on until you mount or switch spec. If combat blocks a swap, it applies when combat ends.")
     notes:SetTextColor(0.74, 0.69, 0.82)
 
     local status = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -794,9 +818,9 @@ function TRD:RefreshUI()
         if selected == ridingName then
             desc = "Mounted gear set. This equips whenever you mount."
         elseif #specs == 2 then
-            desc = "Default for both specs. Returns after riding or combat."
+            desc = "Default for both specs. Returns after riding."
         elseif #specs == 1 then
-            desc = "Default for " .. SPEC_LABELS[specs[1]] .. " spec. Equips when you switch to it and returns after riding or combat."
+            desc = "Default for " .. SPEC_LABELS[specs[1]] .. " spec. Equips when you switch to it and returns after riding."
         else
             desc = "Saved manual gear set. Check a spec below to make it that spec's default."
         end
@@ -827,7 +851,7 @@ function TRD:RefreshUI()
         status = "|cFF9D8AAATaxi:|r swaps paused"
     elseif self.db.pendingMode then
         local pendingName = self.db.pendingMode == "riding" and (self:GetRidingSetName() or "Riding") or (self.db.pendingGroundSet or self:GetGroundSetName() or "Ground")
-        status = "|cFFFFC266Combat:|r " .. pendingName .. " queued — applies immediately when combat ends"
+        status = "|cFFFFC266Combat:|r " .. pendingName .. " queued — applies when combat ends"
     elseif IsRealMount() then
         status = "|cFFB56CFFMounted:|r Riding active   |cFF6E5A7F•|r   Dismount → " .. (defaultGround or "None")
     else
@@ -1087,7 +1111,7 @@ TRD:SetScript("OnEvent", function(self, event, ...)
             if not TRD.db then return end
             TRD.wasMounted = IsRealMount()
             TRD.lastSpecGroup = TRD.lastSpecGroup or ActiveSpecGroup()
-            TRD:QueueGearRecheck(0.5)
+            TRD:QueueGearRecheck(0.5) -- only if a swap is still unfinished
             TRD:RefreshUI()
         end)
 
@@ -1099,28 +1123,26 @@ TRD:SetScript("OnEvent", function(self, event, ...)
         local unit = ...
         if unit == "player" then
             self:CheckMountState(false)
-            if self.db and self.db.enabled and not IsRealMount() then
+            -- Retries an unfinished swap only (e.g. Sap ended); never forces
+            -- the default set back over gear changed by hand.
+            if self.db and self.db.enabled and self.db.pendingMode then
                 self:QueueGearRecheck(0.35)
             end
         end
 
     elseif event == "PLAYER_REGEN_DISABLED" then
-        if self.db.enabled then
-            local desired = self:GetDesiredMode()
-            self.db.pendingMode = desired
-            if desired == "ground" then
-                self.db.pendingGroundSet = self:GetGroundSetName()
-            end
-        end
+        -- 0.7.1: entering combat no longer queues the default set; only a
+        -- swap that combat actually blocked (mount/dismount/spec/Equip) waits.
         self:RefreshUI()
 
     elseif event == "PLAYER_REGEN_ENABLED" then
-        if self.db.enabled then
+        if self.db.enabled and self.db.pendingMode then
             local desired = self:GetDesiredMode()
-            if desired == "ground" and not self.db.pendingGroundSet then
-                self.db.pendingGroundSet = self:GetGroundSetName()
+            -- Mounted/dismounted during combat: the current state wins.
+            if desired and desired ~= self.db.pendingMode then
+                self.db.pendingMode = desired
+                if desired == "riding" then self.db.pendingGroundSet = nil end
             end
-            self.db.pendingMode = desired
             if desired then
                 self:ApplyMode(desired, true)
                 self:QueueGearRecheck(0.5)
@@ -1139,7 +1161,7 @@ TRD:SetScript("OnEvent", function(self, event, ...)
     elseif event == "PLAYER_ALIVE" then
         if self.wasDead then
             self.wasDead = false
-            self:CheckMountState(true)
+            self:CheckMountState(false)
         end
     end
 end)
