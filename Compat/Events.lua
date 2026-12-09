@@ -5,15 +5,28 @@
 -- Forever event adapter: native kill credit, readable spell/aura observations,
 -- friends and self-Sap. Feature modules keep their existing recording/UI paths.
 local F=VoidMarkForever
-local A=F.Namespace
 local frame=CreateFrame("Frame")
 local identities,auras,friends={}, {}, {}
 local lossAt=0
 local function IsPlayer(guid) return type(guid)=="string" and guid:sub(1,7)=="Player-" end
+local group={}
+local function RefreshGroup()
+    group={}
+    local function remember(u)
+        local id=F.Safe(UnitGUID,u)
+        if type(id)=="string" then group[id]=true end
+    end
+    remember("player"); remember("pet")
+    local raid=IsInRaid and IsInRaid()
+    for i=1,(raid and 40 or 4) do
+        local prefix=raid and "raid" or "party"
+        remember(prefix..i); remember(prefix.."pet"..i)
+    end
+end
 local function GroupSource(guid)
     if type(guid)~="string" then return false end
-    A:RefreshGroup()
-    return A.group and A.group[guid] or false
+    RefreshGroup()
+    return group[guid] or false
 end
 local function CacheUnit(unit)
     if type(unit)~="string" then return end
@@ -37,7 +50,6 @@ local function CacheUnit(unit)
         identities[guid]={name=name,class=class,hostile=hostile,player=isPlayer,creature=creature,unit=unit,at=GetTime(),hunterPet=prior and prior.hunterPet or nil}
         if isPlayer then
             F.GUIDToName[guid]=name; F.NameToGUID[name]=guid
-            A:Observe(unit)
         end
     end
 end
@@ -72,10 +84,6 @@ function F.HandlePartyKill(attackerGUID,targetGUID,unconscious)
     gt:RecordKill(name,targetGUID,mine)
     if gt.recentKillEvents[key]==last then return end
     if VoidMarkFightMap then VoidMarkFightMap:Add(mine and "W" or "G",name) end
-    -- Reuse the complete RunBack death-time capture and physics engine.
-    -- Synthetic flags describe the verified group/player identities, not a
-    -- synthesized combat-log death or damage attribution.
-    if A.db then A:CombatEvent(GetTime(),"PARTY_KILL",false,attackerGUID,nil,0x101,nil,targetGUID,name,0x540,nil) end
 end
 -- VoidMark keys players as "First-Surname" (UnitName gives the surname as a
 -- second value). The death recap names the killer "First Surname" with a
@@ -233,7 +241,7 @@ frame:SetScript("OnEvent",function(_,event,unit,castGUID,id)
     elseif event=="PLAYER_TARGET_CHANGED" then CacheUnit("target"); ReadAuras("target"); ReadAuras("player")
     elseif event=="UPDATE_MOUSEOVER_UNIT" then CacheUnit("mouseover"); ReadAuras("mouseover")
     elseif event=="FRIENDLIST_UPDATE" then FriendSnapshot(true)
-    elseif event=="GROUP_ROSTER_UPDATE" then A:RefreshGroup()
+    elseif event=="GROUP_ROSTER_UPDATE" then RefreshGroup()
     elseif event=="PLAYER_ENTERING_WORLD" then CacheUnit("target"); ReadAuras("player"); FriendSnapshot(false); F.ProbeCombatLog() end
     if (event=="PLAYER_TARGET_CHANGED" or unit=="target") and F.Safe(UnitIsPlayer,"target")==true then
         -- Only the target's actual pet token proves ownership and type.

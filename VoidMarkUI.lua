@@ -901,18 +901,6 @@ function VM:StyleRow(num, name, desc, opacity)
 
     local status = isKOS and "|cffff4d5dKOS|r" or ""
 
-    -- Integrated corpse run timer.
-    -- The compact window leaves run-back timers out (Banner still shows them).
-    local runBack = (not VM:IsCompact()) and VoidMark.GetRunBackDisplay and VoidMark:GetRunBackDisplay(name) or nil
-    local runBackTime = ""
-    local runBackColor = "|cffffd84d"
-    if runBack then
-        if runBack.ready then
-            runBackColor = "|cffff5b65"
-        end
-        runBackTime = runBack.time or ""
-    end
-
     local levelText = (data and data.level) and tostring(data.level) or ""
     local classIcon = ClassIconTag(class, 16)
     if classIcon == "" and class then
@@ -978,18 +966,6 @@ function VM:StyleRow(num, name, desc, opacity)
     row.VoidMarkThreatText:SetText(status)
     row.VoidMarkThreatText:SetTextColor(0.90, 0.90, 0.94, opacity or 1)
 
-    if not row.VoidMarkRunBackTime then
-        row.VoidMarkRunBackTime = row.StatusBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        row.VoidMarkRunBackTime:SetJustifyH("RIGHT")
-        row.VoidMarkRunBackTime:SetWordWrap(false)
-        MatchRightFont(row.VoidMarkRunBackTime)
-    end
-    row.VoidMarkRunBackTime:ClearAllPoints()
-    row.VoidMarkRunBackTime:SetPoint("RIGHT", row.VoidMarkThreatText, "LEFT", -4, 0)
-    row.VoidMarkRunBackTime:SetWidth(48)
-    row.VoidMarkRunBackTime:SetText(runBackColor .. runBackTime .. "|r")
-    row.VoidMarkRunBackTime:SetTextColor(1, 1, 1, opacity or 1)
-
     -- Compact: class icon before the name; level (gold when above yours) and class
     -- on the right; the record and KOS word move to the tooltip / skull marker.
     local compact = VM:IsCompact()
@@ -1006,23 +982,10 @@ function VM:StyleRow(num, name, desc, opacity)
         row.RightText:SetPoint("RIGHT", row.StatusBar, "RIGHT", -3, 0)
         row.RightText:SetWidth(40)
         row.RightText:SetText((lvl and (lvlColor .. lvl .. "|r ") or "") .. ClassIconTag(class, 14))
-        row.VoidMarkRunBackTime:SetText("")
-    end
-    row.VoidMarkRunBackTime:SetShown(not compact)
-
-    if row.VoidMarkRunBackLabel then
-        row.VoidMarkRunBackLabel:SetText("")
-        row.VoidMarkRunBackLabel:Hide()
-    end
-    if row.VoidMarkRunBackText then
-        row.VoidMarkRunBackText:SetText("")
-        row.VoidMarkRunBackText:Hide()
     end
 
     local cr, cg, cb = VM.ROW_UNKNOWN[1], VM.ROW_UNKNOWN[2], VM.ROW_UNKNOWN[3]
-    if runBack then
-        cr, cg, cb = 0.24, 0.025, 0.035
-    elseif isKOS then
+    if isKOS then
         cr, cg, cb = VM.ROW_KOS[1], VM.ROW_KOS[2], VM.ROW_KOS[3]
     elseif isStealth then
         cr, cg, cb = VM.ROW_STEALTH[1], VM.ROW_STEALTH[2], VM.ROW_STEALTH[3]

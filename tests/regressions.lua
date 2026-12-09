@@ -46,9 +46,8 @@ assert(not em:ObserveSpell('Player-1-enemy','Enemy-One','ROGUE',99999999,'SPELL_
 local acceptedBeforeFeign=TaliaaGankTracker.totalKills
 TaliaaGankTracker:HandleHunterFeign('Player-1-enemy','Enemy-One')
 assert(TaliaaGankTracker.totalKills==acceptedBeforeFeign,'Feign mutated kills')
-local timersBefore=NAMESPACE.metrics.deaths
 VoidMarkForever.HandlePartyKill('Player-1-hero','Player-1-enemy',true)
-assert(NAMESPACE.metrics.deaths==timersBefore,'Feign created RunBack timer')
+assert(TaliaaGankTracker.totalKills==acceptedBeforeFeign,'Unconscious party kill counted')
 VoidMarkForever.AddInternalAlert('Friend One logged out.')
 assert(VoidMarkDB.VoidMarkInternalAlerts[#VoidMarkDB.VoidMarkInternalAlerts].text=='Friend One logged out.')
 VoidMarkForever.ShowAlertHistory()

@@ -255,8 +255,7 @@ function VoidMark:ManageNearbyListExpirations()
 	end
 	if VoidMark.db.profile.RemoveUndetected ~= "Never" then
 		for player in pairs(VoidMark.InactiveList) do
-			local runBackPinned = VoidMark.IsRunBackPinned and VoidMark:IsRunBackPinned(player)
-			if (not runBackPinned) and (currentTime - VoidMark.InactiveList[player]) > VoidMark.InactiveTimeout then
+			if (currentTime - VoidMark.InactiveList[player]) > VoidMark.InactiveTimeout then
 				VoidMark.InactiveList[player] = nil
 				VoidMark.NearbyList[player] = nil
 				expired = true

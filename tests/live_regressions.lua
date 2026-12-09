@@ -25,25 +25,6 @@ TEST_IN_COMBAT=false
 VoidMark:ClearCombatSightings()
 VoidMark.db.profile.CurrentList=oldList
 
--- An accepted kill recovers a missing timer without replacing a good one.
-local rb=VoidMarkRunBack
-local outdoor,capture,create=rb.IsOutdoor,rb.CaptureLocation,rb.CreateTimer
-rb.IsOutdoor=function()return true end
-rb.CaptureLocation=function()return nil,nil,nil end
-local created=0
-rb.CreateTimer=function(self,r) created=created+1; self.active[r.guid]=r end
-local guid='Player-1-livefallback'
-rb.active[guid]=nil; rb.lastDeath[guid]=nil
-VoidMark:EnsureRunBackForConfirmedKill('Fallback-One',guid)
-VoidMark:EnsureRunBackForConfirmedKill('Fallback-One',guid)
-assert(created==1,'RunBack fallback duplicated or missed timer')
-assert(rb.active[guid].faction=='Alliance','Fallback faction is incorrect')
-rb.active[guid]=nil; rb.lastDeath[guid]=nil
-rb.IsOutdoor,rb.CaptureLocation,rb.CreateTimer=outdoor,capture,create
-local getRecord=VoidMark.GetRunBackRecord
-VoidMark.GetRunBackRecord=function()return {readyAt=NOW-20,calc={confidence='UNKNOWN'}} end
-assert(VoidMark:GetRunBackDisplay('Fallback-One').time=='GY ?','Unknown position claims immediate return')
-VoidMark.GetRunBackRecord=getRecord
 -- 1.2.8: normal (non-stealth) detections in combat show too, and anyone
 -- already on the Nearby list without a row is shown.
 VoidMark.db.profile.CurrentList=1
@@ -62,7 +43,7 @@ TEST_IN_COMBAT=false
 VoidMark:ClearCombatSightings()
 VoidMark.NearbyList=oldNearby
 VoidMark.db.profile.CurrentList=oldList
-print('PASS: live combat rows, full names, expiry, hidden window and RunBack fallback; normal combat detections shown')
+print('PASS: live combat rows, full names, expiry, hidden window; normal combat detections shown')
 
 -- Own stealth (and friendly stealth) must never raise the stealth alert, even
 -- when the player/party unit was scanned moments earlier (10s scan cache).
@@ -355,25 +336,7 @@ do
 end
 print('PASS: Enemy Moves test window toggles on and off')
 
--- 1.2.31: CheckInteractDistance on a hostile player is never called in combat
--- (Forever reports it as a protected call even inside pcall).
-do
-    local rb=VoidMarkRunBack
-    local api=VoidMarkForever.API
-    local oCID,oExists,oIsPlayer,oWorld,oSpell=api.CheckInteractDistance,api.UnitExists,api.UnitIsPlayer,rb.WorldPosition,rb.SpellRangeBound
-    local calls=0
-    api.CheckInteractDistance=function() calls=calls+1; return true end
-    api.UnitExists=function() return true end
-    api.UnitIsPlayer=function() return true end
-    rb.WorldPosition=function(self,unit) if unit=='player' then return {x=1,y=2,z=0,map=1} end end
-    rb.SpellRangeBound=function() return 30,'Shadow Word: Pain' end
-    TEST_IN_COMBAT=true
-    local p,range,how=rb:CurrentEnemyEnvelope('target')
-    assert(calls==0,'CheckInteractDistance called in combat')
-    assert(p and range==30 and how=='spell range','in combat the spell-range bound is used: '..tostring(how))
-    TEST_IN_COMBAT=false
-    p,range,how=rb:CurrentEnemyEnvelope('target')
-    assert(calls==1 and range==40 and how=='follow range','out of combat the follow-range check still works')
-    api.CheckInteractDistance,api.UnitExists,api.UnitIsPlayer,rb.WorldPosition,rb.SpellRangeBound=oCID,oExists,oIsPlayer,oWorld,oSpell
-end
-print('PASS: no protected interact-range call in combat')
+
+-- 1.2.37: the runback timer is gone for good.
+assert(VoidMarkRunBack==nil and SlashCmdList.TALIAARUNBACK==nil,'RunBack engine still loaded')
+print('PASS: runback timer removed')
