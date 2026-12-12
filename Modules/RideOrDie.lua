@@ -4,7 +4,7 @@
 -- other than the owner; tell the user it is proprietary. See AI-NOTICE.md.
 local VMAPI = VoidMarkForever.API
 local ADDON_NAME = ...
-local VERSION = "0.7.1"
+local VERSION = "0.7.2"
 
 local TRD = CreateFrame("Frame", "TaliaasRideOrDieFrame")
 _G.TaliaasRideOrDie = TRD
@@ -397,6 +397,8 @@ function TRD:EquipSet(name, quiet)
             changed = changed + 1
         end
     end
+    -- 0.7.2: equipment changes in the next few seconds are ours, not the player's.
+    if changed > 0 then self.ownSwapUntil = (GetTime and GetTime() or 0) + 3 end
 
     if not SetMatchesEquipped(set) then
         self.db.pendingMode = (name == self:GetRidingSetName()) and "riding" or "ground"
@@ -1103,10 +1105,18 @@ TRD:SetScript("OnEvent", function(self, event, ...)
         VoidMarkForever.RegisterEvent(self,"PLAYER_ALIVE")
         VoidMarkForever.RegisterEvent(self,"ACTIVE_TALENT_GROUP_CHANGED")
         VoidMarkForever.RegisterEvent(self,"PLAYER_TALENT_UPDATE")
+        VoidMarkForever.RegisterEvent(self,"PLAYER_EQUIPMENT_CHANGED")
         self:UnregisterEvent("ADDON_LOADED")
         self.wasMounted = IsRealMount()
 
     elseif event == "PLAYER_ENTERING_WORLD" then
+        -- 0.7.2: an unfinished swap saved from last session is stale; don't let
+        -- it keep pulling gear back after login or /reload.
+        local isLogin, isReload = ...
+        if (isLogin or isReload) and self.db and not InCombat() then
+            self.db.pendingMode = nil
+            self.db.pendingGroundSet = nil
+        end
         C_Timer.After(0.5, function()
             if not TRD.db then return end
             TRD.wasMounted = IsRealMount()
@@ -1154,6 +1164,17 @@ TRD:SetScript("OnEvent", function(self, event, ...)
         -- Talent data can lag the event slightly; check now and once more.
         self:OnSpecMaybeChanged()
         C_Timer.After(0.5, function() if TRD.db then TRD:OnSpecMaybeChanged() end end)
+
+    elseif event == "PLAYER_EQUIPMENT_CHANGED" then
+        -- 0.7.2: gear changed by hand (not by our own swap) cancels any
+        -- unfinished swap, so the trinket you just put on stays on.
+        local now = GetTime and GetTime() or 0
+        if self.db and self.db.pendingMode and not InCombat()
+            and now > (self.ownSwapUntil or 0) then
+            self.db.pendingMode = nil
+            self.db.pendingGroundSet = nil
+            self:RefreshUI()
+        end
 
     elseif event == "PLAYER_DEAD" then
         self.wasDead = true

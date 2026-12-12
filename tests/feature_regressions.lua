@@ -183,6 +183,28 @@ gear:EquipSet("Shadow",true)  -- swap blocked by combat
 eq(gear.db.pendingGroundSet,"Shadow","blocked swap not queued in combat")
 TEST_IN_COMBAT=false; gear:GetScript("OnEvent")(gear,"PLAYER_REGEN_ENABLED")
 eq(TEST_INVENTORY[13],"item:700","combat end did not apply the blocked swap")
+-- 0.7.2: a swap left marked unfinished (equips land a moment later in the
+-- real client) must not keep pulling a hand-swapped trinket back.
+TEST_INVENTORY[13]="item:700"
+gear.db.pendingMode="ground"; gear.db.pendingGroundSet="Shadow"   -- stale flag
+NOW=NOW+10
+TEST_INVENTORY[13]="item:777"  -- player swaps the trinket by hand
+gear:GetScript("OnEvent")(gear,"PLAYER_EQUIPMENT_CHANGED",13,true)
+assert(not gear.db.pendingMode,"hand swap did not cancel the unfinished swap")
+timers={}; gear.gearRecheckScheduled=nil
+gear:GetScript("OnEvent")(gear,"UNIT_AURA","player")
+for _,t in ipairs(timers) do t.fn() end
+eq(TEST_INVENTORY[13],"item:777","stale unfinished swap pulled the trinket back")
+-- our own swap's equipment events don't cancel it
+TEST_EQUIP_BLOCKED=true
+gear:EquipSet("Shadow",true)
+eq(gear.db.pendingMode,"ground","blocked swap not pending")
+gear:GetScript("OnEvent")(gear,"PLAYER_EQUIPMENT_CHANGED",1,true)
+eq(gear.db.pendingMode,"ground","own swap's equip event cancelled it")
+TEST_EQUIP_BLOCKED=false
+-- stale flag from last session is cleared on login
+gear:GetScript("OnEvent")(gear,"PLAYER_ENTERING_WORLD",true,false)
+assert(not gear.db.pendingMode,"stale pending survived login")
 gear.db.sets.Shadow={[1]="item:202"}
 -- 1.2.32: tooltips name the sets an item belongs to (by item ID, set order, spec tag).
 do
