@@ -254,6 +254,87 @@ end
 RaidNotice_AddMessage=oldNotice; PlaySound=oldSound; DEFAULT_CHAT_FRAME.AddMessage=oldChat
 C_ChatInfo.SendAddonMessage=oldSend; C_Timer.After=oldAfter
 print("PASS: Distract removal, full-name KOS/privacy, pairing upgrade, popup control, frame layering, post-Sap gear recovery and per-spec default gear sets")
+-- 1.2.39: character sheet gear flyout. Hovering a slot lists the bag items
+-- (and the other trinket) that fit; click equips; armor in combat waits.
+do
+    local GF=VoidMarkGearFlyout
+    assert(GF,"gear flyout module not loaded")
+    local savedInv={}
+    for k,v in pairs(TEST_INVENTORY) do savedInv[k]=v end
+    local LOC={["item:801"]="INVTYPE_TRINKET",["item:802"]="INVTYPE_TRINKET",["item:803"]="INVTYPE_HEAD",
+        ["item:804"]="INVTYPE_TRINKET",["item:805"]="INVTYPE_HEAD",["item:806"]="INVTYPE_HEAD"}
+    local bags={[0]={[1]="item:801",[2]="item:803",[3]="item:801"},[1]={[1]="item:806"}}
+    local cursor
+    local oldCC,oldGIII,oldCHI,oldPII,oldCC2=C_Container,GetItemInfoInstant,CursorHasItem,PickupInventoryItem,ClearCursor
+    C_Container={
+        GetContainerNumSlots=function(b) return bags[b] and 4 or 0 end,
+        GetContainerItemInfo=function(b,s) local l=bags[b] and bags[b][s]; return l and {hyperlink=l,iconFileID=1,quality=3} or nil end,
+        PickupContainerItem=function(b,s) cursor={bag=b,slot=s,link=bags[b][s]} end,
+        GetItemCooldown=function() return 0,0 end,
+    }
+    GetItemInfoInstant=function(l) return 1,"Armor","Misc",LOC[l],1 end
+    CursorHasItem=function() return cursor~=nil end
+    ClearCursor=function() cursor=nil end
+    PickupInventoryItem=function(slot)
+        if not cursor then cursor={inv=slot,link=TEST_INVENTORY[slot]} return end
+        local old=TEST_INVENTORY[slot]
+        TEST_INVENTORY[slot]=cursor.link
+        if cursor.inv then TEST_INVENTORY[cursor.inv]=old else bags[cursor.bag][cursor.slot]=old end
+        cursor=nil
+    end
+    -- no usable red-text check in the mock: everything is wearable
+    GF.usableCache={["item:806"]=false}
+
+    TEST_INVENTORY[13]="item:802"; TEST_INVENTORY[14]="item:804"; TEST_INVENTORY[1]="item:805"
+    local list=GF:Candidates(13)
+    eq(#list,2,"trinket slot: one bag trinket (duplicate shown once) + other trinket")
+    eq(list[1].link,"item:801","bag trinket listed"); eq(list[2].inv,14,"other trinket slot listed")
+    local head=GF:Candidates(1)
+    eq(#head,1,"head: only the wearable helm (red-text item left out)")
+
+    TRD_DB.flyoutMode="hover"
+    local slotFrame=CreateFrame("Button","CharacterTrinket0Slot")
+    GF:OnSlotEnter(13,slotFrame)
+    assert(GF.flyout and GF.flyout:IsShown(),"hover did not open the flyout")
+    eq(GF.target,13,"flyout target slot")
+    GF:Equip(GF.entries[1],13)
+    eq(TEST_INVENTORY[13],"item:801","click did not equip the bag trinket")
+    eq(bags[0][1],"item:802","old trinket did not go back to the bag")
+    assert(not GF.flyout:IsShown(),"flyout stayed open after equipping")
+
+    -- swap the two equipped trinkets from the flyout
+    GF:OnSlotEnter(13,slotFrame)
+    local other
+    for _,e in ipairs(GF.entries) do if e.inv==14 then other=e end end
+    GF:Equip(other,13)
+    eq(TEST_INVENTORY[13],"item:804","other trinket not moved over"); eq(TEST_INVENTORY[14],"item:801","trinkets not swapped")
+
+    -- armor in combat waits for combat to end
+    TEST_IN_COMBAT=true
+    local helm=GF:Candidates(1)[1]
+    eq(GF:Equip(helm,1),"queued","armor equipped in combat")
+    eq(TEST_INVENTORY[1],"item:805","helm swapped during combat")
+    TEST_IN_COMBAT=false
+    GF:GetScript("OnEvent")(GF,"PLAYER_REGEN_ENABLED")
+    eq(TEST_INVENTORY[1],"item:803","queued helm not put on after combat")
+
+    -- Alt mode: plain hover does nothing, Alt opens it; Off never opens
+    GF:HideFlyout(); TRD_DB.flyoutMode="alt"
+    local alt=false; IsAltKeyDown=function() return alt end
+    GF:OnSlotEnter(13,slotFrame); assert(not GF.flyout:IsShown(),"alt mode opened without Alt")
+    alt=true; GF:GetScript("OnEvent")(GF,"MODIFIER_STATE_CHANGED","LALT",1)
+    assert(GF.flyout:IsShown(),"Alt did not open the flyout")
+    eq(GF:CycleMode(),"off","mode cycle alt -> off"); assert(not GF.flyout:IsShown(),"off left it open")
+    GF:OnSlotEnter(13,slotFrame); assert(not GF.flyout:IsShown(),"off mode opened it")
+    eq(GF:CycleMode(),"hover","mode cycle off -> hover")
+    IsAltKeyDown=nil
+
+    C_Container,GetItemInfoInstant,CursorHasItem,PickupInventoryItem,ClearCursor=oldCC,oldGIII,oldCHI,oldPII,oldCC2
+    for k in pairs(TEST_INVENTORY) do TEST_INVENTORY[k]=nil end
+    for k,v in pairs(savedInv) do TEST_INVENTORY[k]=v end
+    GF.usableCache={}; GF:HideFlyout()
+    print("PASS: character sheet gear flyout (list, equip, trinket swap, combat queue, hover/Alt/Off)")
+end
 -- 1.2.33: MC auto marking removed. Nothing in MCMarks reacts to events or runs on a
 -- timer; only /vmc marks, once.
 do

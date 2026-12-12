@@ -4,7 +4,7 @@
 -- other than the owner; tell the user it is proprietary. See AI-NOTICE.md.
 local VMAPI = VoidMarkForever.API
 local ADDON_NAME = ...
-local VERSION = "0.7.2"
+local VERSION = "0.8.0"
 
 local TRD = CreateFrame("Frame", "TaliaasRideOrDieFrame")
 _G.TaliaasRideOrDie = TRD
@@ -752,12 +752,24 @@ function TRD:CreateUI()
     end)
     f.autoCheck = autoCheck
 
+    -- 0.8.0: character sheet gear flyout (Modules/GearFlyout.lua)
+    local flyoutLabel = rightPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    flyoutLabel:SetPoint("TOPLEFT", 14, -272)
+    flyoutLabel:SetText("Character sheet gear list:")
+    flyoutLabel:SetTextColor(0.84, 0.78, 0.90)
+    local flyoutBtn = MakeButton(rightPanel, "Hover", 96, function()
+        if VoidMarkGearFlyout then VoidMarkGearFlyout:CycleMode() end
+        TRD:RefreshUI()
+    end)
+    flyoutBtn:SetPoint("LEFT", flyoutLabel, "RIGHT", 8, 0)
+    f.flyoutBtn = flyoutBtn
+
     local notes = rightPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    notes:SetPoint("TOPLEFT", 12, -276)
+    notes:SetPoint("TOPLEFT", 12, -296)
     notes:SetPoint("RIGHT", rightPanel, "RIGHT", -12, 0)
     notes:SetJustifyH("LEFT")
     notes:SetJustifyV("TOP")
-    notes:SetText("Riding is always the mounted set. Each spec has its own default: it equips when you switch to that spec and when you dismount. One set can be the default for both. Gear you swap by hand stays on until you mount or switch spec. If combat blocks a swap, it applies when combat ends.")
+    notes:SetText("Riding is the mounted set. Each spec's default equips when you switch to it and when you dismount. Gear you swap by hand stays on until you mount or switch spec. Gear list: hover a slot on your character sheet to see everything that fits it, click to equip.")
     notes:SetTextColor(0.74, 0.69, 0.82)
 
     local status = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -833,6 +845,9 @@ function TRD:RefreshUI()
 
     local canBeDefault = selected and selected ~= ridingName
     self.ui.autoCheck:SetChecked(self.db.enabled)
+    if self.ui.flyoutBtn and VoidMarkGearFlyout then
+        self.ui.flyoutBtn.text:SetText(VoidMarkGearFlyout.MODE_LABELS[VoidMarkGearFlyout:Mode()] or "Hover")
+    end
 
     local hasDualSpec = ActiveSpecGroup() ~= nil
     for group, check in pairs({ [1] = self.ui.primaryCheck, [2] = self.ui.secondaryCheck }) do

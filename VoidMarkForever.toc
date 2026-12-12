@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: VoidMark
-## Version: 1.2.38
+## Version: 1.2.39
 ## Notes: VoidMark compact Shadow Priest WPvP intelligence and encounter tracking.
 ## Creator: Taliaa
 ## Author: Taliaa
@@ -37,6 +37,7 @@ Modules\PanicArt.lua
 Modules\TaliaaTaunt.lua
 Modules\TaliaaBoats.lua
 Modules\RideOrDie.lua
+Modules\GearFlyout.lua
 Modules\EnemyMoves.lua
 Modules\NameplateColors.lua
 Modules\KOSZoneAlerts.lua
