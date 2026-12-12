@@ -134,8 +134,69 @@ local function Quality(link, known)
     end
 end
 
--- Red text on the tooltip (wrong armor type, level too high, wrong class)
--- means you can't wear it, so it stays out of the strip.
+-- Red text on the tooltip means you can't wear it - but only real
+-- requirements count. Forever adds a red "Cannot change equip status while
+-- in combat" line, low durability is red, and other addons (Pawn...) add red
+-- lines; none of those hide an item.
+-- Armor/weapon type is the right-hand text of its line (e.g. "Plate").
+-- Left-hand red text only counts when it is a requirement line.
+local function FormatToPattern(fmt)
+    if type(fmt) ~= "string" or fmt == "" then return nil end
+    fmt = fmt:gsub("%%%d%$", "%%")                       -- "%1$s" -> "%s"
+    local p = fmt:gsub("([%%%(%)%.%+%-%*%?%[%]%^%$])", "%%%1")   -- escape (incl. %)
+    p = p:gsub("%%%%d", "%%d+"):gsub("%%%%s", ".+")
+    return "^" .. p
+end
+local REQUIREMENT_PATTERNS
+local function Requirements()
+    if REQUIREMENT_PATTERNS then return REQUIREMENT_PATTERNS end
+    REQUIREMENT_PATTERNS = { "^Requires ", "^Classes:", "^Races:" }
+    for _, g in ipairs({ "ITEM_MIN_LEVEL", "ITEM_CLASSES_ALLOWED", "ITEM_RACES_ALLOWED", "ITEM_MIN_SKILL",
+        "ITEM_REQ_SKILL", "ITEM_REQ_REPUTATION", "ITEM_REQ_SPECIALIZATION" }) do
+        local pat = FormatToPattern(_G[g])
+        if pat then REQUIREMENT_PATTERNS[#REQUIREMENT_PATTERNS + 1] = pat end
+    end
+    return REQUIREMENT_PATTERNS
+end
+GF.Requirements = Requirements
+
+local function Readable(text)
+    if type(text) ~= "string" or text == "" then return nil end
+    if issecretvalue and issecretvalue(text) then return nil end
+    return text
+end
+
+local function IgnoredRed(text)
+    if text:find("[Dd]urability") then return true end
+    if text:find("Cannot change equip status while in combat", 1, true) then return true end
+    for _, g in ipairs({ "ERR_NOT_IN_COMBAT", "ERR_CANT_EQUIP_IN_COMBAT", "ITEM_CANNOT_BE_EQUIPPED_IN_COMBAT" }) do
+        if _G[g] and text == _G[g] then return true end
+    end
+    return false
+end
+
+local function IsRed(fs)
+    if not fs or not fs.GetTextColor then return false end
+    local r, g, b = fs:GetTextColor()
+    return type(r) == "number" and r > 0.9 and g < 0.2 and b < 0.2
+end
+
+-- Decides from tooltip lines {left=, right=, leftRed=, rightRed=} (line 1 = name).
+function GF:LinesSayCantWear(lines)
+    for i = 2, #lines do
+        local l = lines[i]
+        local right = Readable(l.right)
+        if l.rightRed and right and not IgnoredRed(right) then return true end
+        local left = Readable(l.left)
+        if l.leftRed and left and not IgnoredRed(left) then
+            for _, pat in ipairs(Requirements()) do
+                if left:find(pat) then return true end
+            end
+        end
+    end
+    return false
+end
+
 local scanTip
 local function CanWear(bag, slot, link)
     if not link then return false end
@@ -148,18 +209,24 @@ local function CanWear(bag, slot, link)
     if scanTip and type(scanTip.NumLines) == "function" and type(scanTip.SetBagItem) == "function" then
         pcall(function()
             scanTip:SetOwner(WorldFrame or UIParent, "ANCHOR_NONE")
-            scanTip:SetBagItem(bag, slot)
-            for i = 2, scanTip:NumLines() or 0 do
-                for _, side in ipairs({ "Left", "Right" }) do
-                    local fs = _G["VoidMarkGearFlyoutScanText" .. side .. i]
-                    if fs and fs:IsShown() then
-                        local r, g, b = fs:GetTextColor()
-                        if type(r) == "number" and r > 0.95 and g < 0.2 and b < 0.2 and (fs:GetText() or "") ~= "" then
-                            usable = false
-                        end
-                    end
-                end
+            if scanTip.ClearLines then scanTip:ClearLines() end
+            -- ClearLines keeps old colors: reset them so a red line can't linger
+            for i = 1, 40 do
+                local l, r = _G["VoidMarkGearFlyoutScanTextLeft" .. i], _G["VoidMarkGearFlyoutScanTextRight" .. i]
+                if not l then break end
+                l:SetTextColor(1, 1, 1)
+                if r then r:SetTextColor(1, 1, 1) end
             end
+            scanTip:SetBagItem(bag, slot)
+            local lines = {}
+            for i = 1, scanTip:NumLines() or 0 do
+                local l, r = _G["VoidMarkGearFlyoutScanTextLeft" .. i], _G["VoidMarkGearFlyoutScanTextRight" .. i]
+                lines[i] = {
+                    left = l and l:GetText(), leftRed = IsRed(l),
+                    right = r and r:IsShown() and r:GetText() or nil, rightRed = r and r:IsShown() and IsRed(r),
+                }
+            end
+            usable = not GF:LinesSayCantWear(lines)
             scanTip:Hide()
         end)
     end
@@ -177,13 +244,16 @@ end
 -- Everything that can go in `target`: bag items, then the paired slot's item.
 function GF:Candidates(target)
     local out, seen = {}, {}
+    self.hiddenCount = 0
     local current = GetInventoryItemLink("player", target)
     for bag = 0, NUM_BAGS do
         for slot = 1, BagSlots(bag) do
             local link, icon, quality = BagItem(bag, slot)
             if link and link ~= current and not seen[link] then
                 local loc, instantIcon = EquipLoc(link)
-                if FitsSlot(loc, target) and CanWear(bag, slot, link) then
+                local fits = FitsSlot(loc, target)
+                if fits and not CanWear(bag, slot, link) then self.hiddenCount = self.hiddenCount + 1 end
+                if fits and CanWear(bag, slot, link) then
                     seen[link] = true
                     out[#out + 1] = { bag = bag, slot = slot, link = link, icon = icon or instantIcon,
                         quality = Quality(link, quality) }
@@ -345,7 +415,9 @@ function GF:Populate()
     for i = #list + 1, #self.buttons do self.buttons[i]:Hide(); self.buttons[i].entry = nil end
     local n = #list
     if n == 0 then
-        f:SetSize(170, BUTTON_SIZE + 8)
+        local hidden = self.hiddenCount or 0
+        f.empty:SetText(hidden > 0 and ("Nothing you can wear (" .. hidden .. " hidden)") or "Nothing in your bags fits")
+        f:SetSize(hidden > 0 and 190 or 170, BUTTON_SIZE + 8)
         f.empty:Show()
     else
         local cols = math.min(n, PER_ROW)

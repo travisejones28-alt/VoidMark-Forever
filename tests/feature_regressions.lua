@@ -285,6 +285,17 @@ do
     -- no usable red-text check in the mock: everything is wearable
     GF.usableCache={["item:806"]=false}
 
+    -- wear check: only real requirements hide an item (Forever adds a red
+    -- combat line; durability and other addons' red lines don't count)
+    local function L(t) return t end
+    ITEM_MIN_LEVEL="Requires Level %d"; GF.Requirements()  -- built once
+    eq(GF:LinesSayCantWear({L{left="Robes"},L{left="Transmogrified to:"},L{left="Soulbound"},L{left="Chest",right="Cloth"},
+        L{left="Durability 0 / 80",leftRed=true},L{left="Cannot change equip status while in combat",leftRed=true},
+        L{left="Pawn: -12% upgrade",leftRed=true}}),false,"Forever/durability/addon red lines hid a wearable item")
+    eq(GF:LinesSayCantWear({L{left="Helm"},L{left="Soulbound"},L{left="Head",right="Plate",rightRed=true}}),true,"plate on a priest shown")
+    eq(GF:LinesSayCantWear({L{left="Trinket"},L{left="Trinket"},L{left="Requires Level 62",leftRed=true}}),true,"level too high shown")
+    eq(GF:LinesSayCantWear({L{left="Trinket"},L{left="Classes: Warrior",leftRed=true}}),true,"wrong class shown")
+    eq(GF:LinesSayCantWear({L{left="Trinket"},L{left="Requires Level 58"}}),false,"met requirement hid item")
     TEST_INVENTORY[13]="item:802"; TEST_INVENTORY[14]="item:804"; TEST_INVENTORY[1]="item:805"
     local list=GF:Candidates(13)
     eq(#list,2,"trinket slot: one bag trinket (duplicate shown once) + other trinket")
