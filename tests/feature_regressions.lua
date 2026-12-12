@@ -335,6 +335,255 @@ do
     GF.usableCache={}; GF:HideFlyout()
     print("PASS: character sheet gear flyout (list, equip, trinket swap, combat queue, hover/Alt/Off)")
 end
+-- 1.2.40: auto queue. Highest ready on-use item wins; buffs, Keep on, hand
+-- picks (until used) and riding gear are respected; sets leave queued slots.
+do
+    local GQ=VoidMarkGearQueue
+    assert(GQ,"gear queue module not loaded")
+    local savedInv={}
+    for k,v in pairs(TEST_INVENTORY) do savedInv[k]=v end
+    for k in pairs(TEST_INVENTORY) do TEST_INVENTORY[k]=nil end
+    local bags={[0]={}}
+    local CD,SPELL,BUFF={}, {[801]="Fury",[802]="Focus",[804]="Carrot"}, {}
+    local cursor,mounted
+    local saved={C_Container=C_Container,C_Item=C_Item,GetItemInfoInstant=GetItemInfoInstant,CursorHasItem=CursorHasItem,
+        PickupInventoryItem=PickupInventoryItem,ClearCursor=ClearCursor,UnitBuff=UnitBuff,IsMounted=IsMounted}
+    C_Container={
+        GetContainerNumSlots=function(b) return b==0 and 6 or 0 end,
+        GetContainerItemLink=function(b,s) return bags[b] and bags[b][s] end,
+        PickupContainerItem=function(b,s) cursor={bag=b,slot=s,link=bags[b][s]} end,
+        GetItemCooldown=function(id) local c=CD[id]; if c then return c[1],c[2] end return 0,0 end,
+    }
+    C_Item={GetItemSpell=function(id) return SPELL[id] end}
+    GetItemInfoInstant=function(id) local n=tonumber(tostring(id):match("(%d+)$") or id); return n,"Armor","Misc","INVTYPE_TRINKET",1 end
+    CursorHasItem=function() return cursor~=nil end
+    ClearCursor=function() cursor=nil end
+    PickupInventoryItem=function(slot)
+        local old=TEST_INVENTORY[slot]
+        TEST_INVENTORY[slot]=cursor.link; bags[cursor.bag][cursor.slot]=old; cursor=nil
+        GQ:GetScript("OnEvent")(GQ,"PLAYER_EQUIPMENT_CHANGED",slot,true)
+    end
+    UnitBuff=function(_,i) return BUFF[i] end
+    IsMounted=function() return mounted end
+    local function handEquip(slot,link)
+        for s,l in pairs(bags[0]) do if l==link then bags[0][s]=TEST_INVENTORY[slot] end end
+        TEST_INVENTORY[slot]=link
+        GQ:GetScript("OnEvent")(GQ,"PLAYER_EQUIPMENT_CHANGED",slot,true)
+    end
+    local function tick() NOW=NOW+5; return GQ:Check() end
+
+    TRD_DB.queue=nil; GQ.holds={}; GQ.lastSwap={}; GQ.ownUntil=0
+    TEST_INVENTORY[13]="item:801"; bags[0]={[1]="item:802",[2]="item:803",[3]="item:804"}
+    GQ:SetSlotOn(13,true)
+    local items=GQ:SlotDB(13).items
+    eq(#items,3,"discover: on-use trinkets only (803 has no use)")
+    eq(items[1].id,801,"equipped item first"); assert(items[1].on and items[2].on,"first discovery: all checked")
+    -- carrot (804) is riding gear, not part of the queue
+    items[3].on=false
+    eq(tick(),0,"top item ready: stays")
+    CD[801]={NOW,120}
+    eq(tick(),1,"top item used: swap"); eq(TEST_INVENTORY[13],"item:802","ready second item went on")
+    NOW=NOW+90   -- 801 now has ~25s left: inside the equip window, ranked higher
+    eq(tick(),1,"top item back in window: swap back"); eq(TEST_INVENTORY[13],"item:801","top item back on")
+    eq(tick(),0,"freshly equipped item (lockout) does not thrash")
+    CD[801]={NOW,120}; BUFF[1]="Fury"
+    eq(tick(),0,"buff up: item stays on"); BUFF[1]=nil
+    eq(tick(),1,"buff gone: swap"); eq(TEST_INVENTORY[13],"item:802","second item after buff")
+    items[2].keep=true; CD[801]=nil
+    eq(tick(),0,"Keep on: never swapped out"); items[2].keep=false
+    eq(tick(),1,"Keep off: top item back"); eq(TEST_INVENTORY[13],"item:801","top item after Keep off")
+
+    -- hand pick (undead trinket, no use) stays until you change it
+    NOW=NOW+10; handEquip(13,"item:803")
+    assert(GQ.holds[13],"hand pick not held")
+    eq(tick(),0,"hand-picked item replaced"); eq(TEST_INVENTORY[13],"item:803","check item:803")
+    -- riding: carrot goes on (Ride or Die's own swap), queue waits while mounted
+    TaliaasRideOrDie.ownSwapUntil=NOW+3; mounted=true
+    handEquip(13,"item:804")
+    eq(GQ:Check(),0,"queue ran while mounted")
+    mounted=false; NOW=NOW+5
+    eq(GQ:Check(),1,"after riding, hand pick not restored"); eq(TEST_INVENTORY[13],"item:803","hand pick back after riding")
+    eq(tick(),0,"restored hand pick re-swapped")
+    -- a used hand pick (with an on-use) is released
+    SPELL[803]="Bane"; CD[803]={NOW+2,60}
+    eq(tick(),1,"used hand pick not released"); eq(TEST_INVENTORY[13],"item:801","queue back after used hand pick")
+    SPELL[803]=nil; CD[803]=nil
+
+    -- foreign item and nothing ready: top owned item goes on anyway
+    GQ.holds={}; CD[801]={NOW,600}; CD[802]={NOW,600}
+    TaliaasRideOrDie.ownSwapUntil=NOW+3; handEquip(13,"item:804")
+    eq(tick(),1,"riding trinket left on with nothing ready"); eq(TEST_INVENTORY[13],"item:801","top owned item replaces carrot")
+    CD={}
+    -- combat: no swaps
+    TEST_IN_COMBAT=true; CD[801]={NOW,120}
+    eq(tick(),0,"queue swapped in combat"); TEST_IN_COMBAT=false
+
+    -- Ride or Die sets leave the queued slot alone, except the riding set
+    local gear=TaliaasRideOrDie
+    local oldSets=gear.db.sets
+    gear.db.sets={PvP={[13]="item:803",[1]="item:900"},Riding={[13]="item:804"},Holy={},Shadow={}}
+    bags[0][5]="item:900"
+    EquipItemByName=function(item,slot) TEST_INVENTORY[slot]=item end
+    local before=TEST_INVENTORY[13]
+    gear:EquipSet("PvP",true)
+    eq(TEST_INVENTORY[13],before,"ground set overrode the queued slot"); eq(TEST_INVENTORY[1],"item:900","ground set skipped other slots")
+    assert(not gear.db.pendingMode,"queued slot left the set pending")
+    gear:EquipSet("Riding",true)
+    eq(TEST_INVENTORY[13],"item:804","riding set skipped the queued slot")
+    gear.db.sets=oldSets
+    EquipItemByName=function(item,slot) TEST_EQUIP_ATTEMPTS=TEST_EQUIP_ATTEMPTS+1; if not TEST_EQUIP_BLOCKED then TEST_INVENTORY[slot]=item end end
+
+    -- slot off / queue off: hands off
+    GQ:SetSlotOn(13,false)
+    assert(not GQ:OwnsSlot(13),"slot off still owned")
+    TRD_DB.queue=nil; GQ.holds={}
+    for k,v in pairs(saved) do _G[k]=v end
+    for k in pairs(TEST_INVENTORY) do TEST_INVENTORY[k]=nil end
+    for k,v in pairs(savedInv) do TEST_INVENTORY[k]=v end
+    print("PASS: auto queue (priority, ready window, buffs, Keep on, hand picks, riding, combat, sets)")
+end
+-- 1.2.40: gear buttons bar, set menu, bank transfer.
+do
+    local GB=VoidMarkGearButtons
+    assert(GB,"gear buttons module not loaded")
+    TRD_DB.buttons=nil
+    TEST_IN_COMBAT=true; GB:GetScript("OnEvent")(GB,"PLAYER_LOGIN")
+    assert(GB.layoutPending,"secure bar laid out in combat"); TEST_IN_COMBAT=false
+    GB:GetScript("OnEvent")(GB,"PLAYER_REGEN_ENABLED")
+    assert(GB.bar and not GB.layoutPending,"bar not built after combat")
+    assert(not GB.bar:IsShown(),"bar shown on a fresh install (extras start off)")
+    GB:SetShown(true)
+    assert(GB.bar:IsShown(),"bar not shown when turned on")
+    local b13=VoidMarkGearSlotButton13
+    assert(b13 and b13:IsShown() and VoidMarkGearSlotButton14:IsShown(),"trinket buttons missing")
+    assert(not VoidMarkGearSlotButton2:IsShown(),"neck button shown by default")
+    eq(b13:GetAttribute("type"),"item","slot button uses the item"); eq(b13:GetAttribute("item"),"13","slot button item slot")
+    eq(GB:ToggleSlot(2),true,"add neck button"); assert(VoidMarkGearSlotButton2:IsShown(),"neck button not shown")
+    eq(TRD_DB.buttons.slots[1],13,"bar order kept"); eq(TRD_DB.buttons.slots[3],2,"neck after trinkets")
+    eq(GB:ToggleSlot(2),false,"remove neck button")
+    -- Alt+click toggles the slot's auto queue
+    local oldAlt=IsAltKeyDown; IsAltKeyDown=function() return true end
+    TRD_DB.queue=nil
+    b13:GetScript("PostClick")(b13,"LeftButton")
+    eq(VoidMarkGearQueue:IsSlotOn(13),true,"Alt+click did not turn the queue on")
+    b13:GetScript("PostClick")(b13,"LeftButton")
+    eq(VoidMarkGearQueue:IsSlotOn(13),false,"Alt+click did not turn the queue off")
+    IsAltKeyDown=function() return false end
+    b13:GetScript("PostClick")(b13,"LeftButton")
+    eq(VoidMarkGearQueue:IsSlotOn(13),false,"plain click toggled the queue")
+    IsAltKeyDown=oldAlt; TRD_DB.queue=nil
+    -- in combat the layout waits
+    TEST_IN_COMBAT=true; GB:ToggleSlot(2); assert(GB.layoutPending,"layout changed in combat")
+    TEST_IN_COMBAT=false; GB:GetScript("OnEvent")(GB,"PLAYER_REGEN_ENABLED")
+    assert(not GB.layoutPending and VoidMarkGearSlotButton2:IsShown(),"layout not applied after combat")
+    GB:ToggleSlot(2)
+
+    -- set menu: lists saved non-empty sets, click equips
+    local gear=TaliaasRideOrDie
+    local oldSets,oldOrder=gear.db.sets,gear.db.setOrder
+    gear.db.sets={PvP={[1]="item:901"},Holy={},Shadow={[1]="item:902"},Riding={[1]="item:903"}}
+    gear.db.setOrder={"PvP","Holy","Shadow","Riding"}
+    local equipped
+    local oldEquip=gear.EquipSet; gear.EquipSet=function(_,n) equipped=n end
+    eq(GB:FillMenu(),3,"menu lists non-empty sets"); eq(GB.menu.rows[2].setName,"Shadow","menu order")
+    GB:OnMenuClick(GB.menu.rows[2],"LeftButton"); eq(equipped,"Shadow","menu click equips")
+    GB:EquipSetIndex(1); eq(equipped,"PvP","set keybind 1")
+    gear.EquipSet=oldEquip
+
+    -- bank transfer: Forever containers (bank bags 7-14 first, main bank 6)
+    local cont={[0]={[1]="item:901",[2]=false},[6]={[1]=false,[2]=false},[7]={[1]=false}}
+    local cursor
+    local saved={C_Container=C_Container,CursorHasItem=CursorHasItem,ClearCursor=ClearCursor}
+    C_Container={
+        GetContainerNumSlots=function(b) local c=cont[b]; if not c then return 0 end local n=0 for _ in pairs(c) do n=n+1 end return n end,
+        GetContainerItemLink=function(b,s) local c=cont[b]; return c and c[s] or nil end,
+        PickupContainerItem=function(b,s)
+            if cursor then local old=cont[b][s]; cont[b][s]=cursor; cursor=old or nil
+            else cursor=cont[b][s]; cont[b][s]=false end
+        end,
+    }
+    CursorHasItem=function() return cursor~=nil end; ClearCursor=function() cursor=nil end
+    eq(GB:TransferSet("PvP"),0,"transfer with bank closed")
+    GB:GetScript("OnEvent")(GB,"BANKFRAME_OPENED")
+    eq(GB:SetLocation("PvP"),"bags","set in bags")
+    eq(GB:TransferSet("PvP"),1,"deposit set"); eq(cont[7][1],"item:901","bank bag filled before main bank")
+    eq(cont[0][1],false,"item left the bags")
+    eq(GB:SetLocation("PvP"),"bank","set now in bank")
+    eq(GB:FillMenu(),3,"menu at bank"); assert(GB.menu.rows[1].text:GetText():find("in bank",1,true),"bank tag missing")
+    GB:OnMenuClick(GB.menu.rows[1],"RightButton")
+    eq(cont[0][1],"item:901","right-click at bank did not withdraw")
+    cont[0][2]="x"; cont[0][1]="item:901"; cont[6]={}; cont[7]={[1]="y"}
+    eq(GB:TransferSet("PvP"),0,"bank full moved items")
+    GB:GetScript("OnEvent")(GB,"BANKFRAME_CLOSED")
+    for k,v in pairs(saved) do _G[k]=v end
+    gear.db.sets,gear.db.setOrder=oldSets,oldOrder
+    GB:SetShown(false); TRD_DB.buttons=nil
+    print("PASS: gear buttons (bar, slots, Alt queue toggle, combat layout, set menu, keybind, bank transfer)")
+end
+-- 1.2.40: event sets. A matching situation's set becomes the ground set and
+-- goes on; when it ends the spec default returns; mounted waits for dismount.
+do
+    local GE=VoidMarkGearEvents
+    assert(GE,"gear events module not loaded")
+    local gear=TaliaasRideOrDie
+    local oldSets,oldOrder,oldDefs=gear.db.sets,gear.db.setOrder,gear.db.specDefaults
+    gear.db.sets={PvP={[1]="item:911"},Holy={[1]="item:912"},Shadow={},Riding={[1]="item:913"},BG={[1]="item:914"}}
+    gear.db.setOrder={"PvP","Holy","Shadow","Riding","BG"}
+    gear.db.specDefaults={[1]="PvP",[2]="PvP"}
+    local equipped={}
+    local oldEquip=gear.EquipSet; gear.EquipSet=function(_,n) equipped[#equipped+1]=n; return true end
+    local inst,resting,swim,mounted="none",false,false,false
+    local saved={IsInInstance=IsInInstance,IsResting=IsResting,IsSwimming=IsSwimming,IsMounted=IsMounted}
+    IsInInstance=function() return inst~="none",inst end
+    IsResting=function() return resting end
+    IsSwimming=function() return swim end
+    IsMounted=function() return mounted end
+    TRD_DB.events=nil; GE.activeKey,GE.activeSet=nil,nil
+    eq(GE:Evaluate(),false,"nothing on: no change")
+    inst="pvp"; eq(GE:Evaluate(),false,"rules start off")
+    eq(GE:NextSet(nil),"PvP","picker first set"); eq(GE:NextSet("Shadow"),"BG","picker skips Riding"); eq(GE:NextSet("BG"),"PvP","picker wraps")
+    GE:SetRule("battleground",true,"BG")
+    eq(equipped[#equipped],"BG","entering BG did not equip the BG set")
+    eq(gear:GetGroundSetName(),"BG","BG set is the ground set while in a BG")
+    -- a higher rule wins
+    GE:SetRule("swim",true,"Holy"); swim=true; GE:Evaluate()
+    eq(equipped[#equipped],"Holy","swimming (higher) did not win"); swim=false; GE:Evaluate()
+    eq(equipped[#equipped],"BG","back to BG set after swimming")
+    -- mounted: wait for the dismount
+    mounted=true; inst="none"; local n=#equipped
+    GE:Evaluate(); eq(#equipped,n,"swapped while mounted")
+    eq(gear:GetGroundSetName(),"PvP","ground set after leaving the BG")
+    mounted=false
+    -- leaving with no event: spec default returns
+    inst="pvp"; GE:Evaluate(); inst="none"; GE:Evaluate()
+    eq(equipped[#equipped],"PvP","spec default not back after the BG")
+    -- city rule, events off
+    GE:SetRule("city",true,"Holy"); resting=true; GE:Evaluate()
+    eq(equipped[#equipped],"Holy","city set"); TRD_DB.events.enabled=false; GE:Evaluate()
+    eq(equipped[#equipped],"PvP","events off: default back")
+    assert(GE:ActiveSet()==nil,"events off still active")
+    for k,v in pairs(saved) do _G[k]=v end
+    gear.EquipSet=oldEquip; TRD_DB.events=nil; GE.activeKey,GE.activeSet=nil,nil
+    gear.db.sets,gear.db.setOrder,gear.db.specDefaults=oldSets,oldOrder,oldDefs
+    print("PASS: event sets (BG, swim priority, mounted wait, default return, city, off)")
+end
+-- Ride or Die window: tabs build and switch; each module page refreshes.
+do
+    local gear=TaliaasRideOrDie
+    gear.ui=nil
+    gear:ToggleUI()
+    assert(gear.ui and gear.ui:IsShown(),"Ride or Die window did not open")
+    for _,name in ipairs({"Queue","Events","Buttons","Sets"}) do
+        gear:ShowTab(name)
+        eq(gear.activeTab,name,"tab "..name)
+    end
+    gear:ShowTab("Queue")
+    assert(gear.ui.pages.Queue[1]:IsShown() and not gear.ui.pages.Sets[1]:IsShown(),"Queue tab did not swap pages")
+    VoidMarkGearQueue:CycleSlot(1); eq(VoidMarkGearQueue.panelSlot,14,"queue slot picker")
+    VoidMarkGearQueue:CycleSlot(-1)
+    gear:ShowTab("Sets"); gear:RefreshUI(); gear.ui:Hide()
+    print("PASS: Ride or Die tabs (Sets, Queue, Events, Buttons)")
+end
 -- 1.2.33: MC auto marking removed. Nothing in MCMarks reacts to events or runs on a
 -- timer; only /vmc marks, once.
 do

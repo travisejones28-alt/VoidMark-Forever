@@ -356,15 +356,19 @@ function GF:Populate()
     return n
 end
 
-function GF:ShowFlyout(target, anchor)
-    if self:Mode() == "off" then return end
+-- force: opened from a gear bar button (ignores the character sheet mode,
+-- opens above the button)
+function GF:ShowFlyout(target, anchor, force)
+    if not force and self:Mode() == "off" then return end
     if CursorHasItem and CursorHasItem() then return end   -- dragging gear around
     local f = self:CreateFlyout()
     self.target, self.anchor = target, anchor
     self.idle = 0
     self:Populate()
     f:ClearAllPoints()
-    if BOTTOM_ROW[target] then
+    if force then
+        f:SetPoint("BOTTOMLEFT", anchor, "TOPLEFT", 0, 4)
+    elseif BOTTOM_ROW[target] then
         f:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
     else
         f:SetPoint("TOPLEFT", anchor, "TOPRIGHT", 2, 0)

@@ -4,7 +4,7 @@
 -- other than the owner; tell the user it is proprietary. See AI-NOTICE.md.
 local VMAPI = VoidMarkForever.API
 local ADDON_NAME = ...
-local VERSION = "0.8.0"
+local VERSION = "0.9.0"
 
 local TRD = CreateFrame("Frame", "TaliaasRideOrDieFrame")
 _G.TaliaasRideOrDie = TRD
@@ -186,8 +186,12 @@ function TRD:DefaultSpecsFor(name)
     return out
 end
 
--- The ground set: the default of the active spec.
+-- The ground set: an event set while one applies (swimming, BG, dungeon...),
+-- otherwise the default of the active spec.
 function TRD:GetGroundSetName()
+    local events = _G.VoidMarkGearEvents
+    local eventSet = events and events.ActiveSet and events:ActiveSet()
+    if eventSet and ValidGroundSet(self.db, eventSet) then return eventSet end
     return self:GetSpecSetName(DefaultGroup())
 end
 
@@ -327,11 +331,19 @@ local function OwnsItem(link)
     return n > 0
 end
 
-local function SetMatchesEquipped(set)
+-- 0.9.0: a slot the auto queue manages is left to the queue by every set
+-- except the riding set (riding gear still goes on while mounted).
+local function QueueOwns(slot, name)
+    local q = _G.VoidMarkGearQueue
+    return q and q.OwnsSlot and q:OwnsSlot(slot) and name ~= TRD:GetRidingSetName() or false
+end
+TRD.QueueOwns = QueueOwns
+
+local function SetMatchesEquipped(set, name)
     if type(set) ~= "table" then return false end
     for _, slot in ipairs(SLOT_IDS) do
         local desired = set[slot]
-        if desired and OwnsItem(desired) then
+        if desired and OwnsItem(desired) and not QueueOwns(slot, name) then
             local current = CurrentItem(slot)
             if current ~= desired then
                 -- Item links can have different formatting; compare item IDs
@@ -363,7 +375,7 @@ function TRD:QueueGearRecheck(delay)
         if mode == "ground" and TRD.db.pendingGroundSet and TRD.db.sets[TRD.db.pendingGroundSet] then
             name = TRD.db.pendingGroundSet
         end
-        if name and not SetMatchesEquipped(TRD.db.sets[name]) then
+        if name and not SetMatchesEquipped(TRD.db.sets[name], name) then
             TRD:ApplyMode(mode, true)
         end
     end)
@@ -392,7 +404,7 @@ function TRD:EquipSet(name, quiet)
     local changed = 0
     for _, slot in ipairs(SLOT_IDS) do
         local desired = set[slot]
-        if desired and desired ~= CurrentItem(slot) and OwnsItem(desired) then
+        if desired and desired ~= CurrentItem(slot) and OwnsItem(desired) and not QueueOwns(slot, name) then
             EquipByName(desired, slot)
             changed = changed + 1
         end
@@ -400,7 +412,7 @@ function TRD:EquipSet(name, quiet)
     -- 0.7.2: equipment changes in the next few seconds are ours, not the player's.
     if changed > 0 then self.ownSwapUntil = (GetTime and GetTime() or 0) + 3 end
 
-    if not SetMatchesEquipped(set) then
+    if not SetMatchesEquipped(set, name) then
         self.db.pendingMode = (name == self:GetRidingSetName()) and "riding" or "ground"
         if self.db.pendingMode == "ground" then self.db.pendingGroundSet = name end
         self:RefreshUI()
@@ -508,6 +520,10 @@ local function MakeCheckbox(parent, label)
     c.label:SetTextColor(0.84, 0.78, 0.90)
     return c
 end
+
+-- Shared look for the gear modules' pages.
+TRD.MakeButton, TRD.MakeCheckbox, TRD.SetBackdrop = MakeButton, MakeCheckbox, SetBackdrop
+TRD.Colors = { PURPLE = PURPLE, BG = BG, BORDER = BORDER, BTN_BG = BTN_BG, BTN_ACTIVE = BTN_ACTIVE }
 
 function TRD:PromptCreateSet()
     StaticPopup_Show("TRD_NEW_SET")
@@ -627,16 +643,26 @@ function TRD:CreateUI()
 
     local title = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
     title:SetPoint("TOPLEFT", 18, -14)
-    title:SetText("VOIDMARK  •  RIDE OR DIE")
+    title:SetText("RIDE OR DIE")
     title:SetTextColor(PURPLE[1], PURPLE[2], PURPLE[3])
 
     local subtitle = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     subtitle:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -3)
-    subtitle:SetText("Gear manager   v" .. VERSION)
+    subtitle:SetText("VoidMark gear manager   v" .. VERSION)
     subtitle:SetTextColor(0.75, 0.67, 0.85)
 
     local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -3, -4)
+
+    -- 0.9.0: tabs. Sets is the original page; the others come from the gear
+    -- modules (queue, events, buttons), each building its own page.
+    f.tabs, f.pages = {}, {}
+    local TAB_ORDER = { "Sets", "Queue", "Events", "Buttons" }
+    for i, name in ipairs(TAB_ORDER) do
+        local tab = MakeButton(f, name, 60, function() TRD:ShowTab(name) end)
+        tab:SetPoint("TOPLEFT", 246 + (i - 1) * 63, -14)
+        f.tabs[name] = tab
+    end
 
     -- LEFT: set list -------------------------------------------------------
     local leftPanel = CreateFrame("Frame", nil, f, template)
@@ -772,6 +798,20 @@ function TRD:CreateUI()
     notes:SetText("Riding is the mounted set. Each spec's default equips when you switch to it and when you dismount. Gear you swap by hand stays on until you mount or switch spec. Gear list: hover a slot on your character sheet to see everything that fits it, click to equip.")
     notes:SetTextColor(0.74, 0.69, 0.82)
 
+    f.pages.Sets = { leftPanel, rightPanel }
+    local modules = { Queue = _G.VoidMarkGearQueue, Events = _G.VoidMarkGearEvents, Buttons = _G.VoidMarkGearButtons }
+    for name, module in pairs(modules) do
+        local page = CreateFrame("Frame", nil, f, template)
+        page:SetPoint("TOPLEFT", 14, -52)
+        page:SetPoint("BOTTOMRIGHT", -14, 28)
+        SetBackdrop(page, {0.035, 0.018, 0.052, 0.35}, {0.18, 0.09, 0.25, 1})
+        page:Hide()
+        if module and module.BuildPanel then module:BuildPanel(page) end
+        f.pages[name] = { page }
+        f.modules = f.modules or {}
+        f.modules[name] = module
+    end
+
     local status = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     status:SetPoint("BOTTOMLEFT", 18, 9)
     status:SetPoint("BOTTOMRIGHT", -18, 9)
@@ -779,6 +819,28 @@ function TRD:CreateUI()
     f.status = status
 
     f:Hide()
+    self:ShowTab(self.activeTab or "Sets")
+end
+
+function TRD:ShowTab(name)
+    local f = self.ui
+    if not f or not f.pages[name] then name = "Sets" end
+    self.activeTab = name
+    for tabName, frames in pairs(f.pages) do
+        for _, frame in ipairs(frames) do
+            if tabName == name then frame:Show() else frame:Hide() end
+        end
+    end
+    for tabName, tab in pairs(f.tabs) do
+        if tab.SetBackdropColor then
+            local c = tabName == name and BTN_ACTIVE or BTN_BG
+            tab:SetBackdropColor(c[1], c[2], c[3], 1)
+            local b = tabName == name and PURPLE or BORDER
+            tab:SetBackdropBorderColor(b[1], b[2], b[3], 1)
+        end
+    end
+    local module = f.modules and f.modules[name]
+    if module and module.RefreshPanel then module:RefreshPanel() end
 end
 
 function TRD:RefreshUI()

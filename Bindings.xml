@@ -1,0 +1,37 @@
+<Bindings>
+	<Binding name="CLICK VoidMarkGearSlotButton13:LeftButton" header="VOIDMARKGEAR"/>
+	<Binding name="CLICK VoidMarkGearSlotButton14:LeftButton"/>
+	<Binding name="CLICK VoidMarkGearSlotButton2:LeftButton"/>
+	<Binding name="CLICK VoidMarkGearSlotButton10:LeftButton"/>
+	<Binding name="CLICK VoidMarkGearSlotButton6:LeftButton"/>
+	<Binding name="CLICK VoidMarkGearSlotButton11:LeftButton"/>
+	<Binding name="CLICK VoidMarkGearSlotButton12:LeftButton"/>
+	<Binding name="CLICK VoidMarkGearSlotButton15:LeftButton"/>
+	<Binding name="CLICK VoidMarkGearSlotButton1:LeftButton"/>
+	<Binding name="CLICK VoidMarkGearSlotButton5:LeftButton"/>
+	<Binding name="CLICK VoidMarkGearSlotButton8:LeftButton"/>
+	<Binding name="CLICK VoidMarkGearSlotButton9:LeftButton"/>
+	<Binding name="CLICK VoidMarkGearSlotButton3:LeftButton"/>
+	<Binding name="CLICK VoidMarkGearSlotButton7:LeftButton"/>
+	<Binding name="CLICK VoidMarkGearSlotButton16:LeftButton"/>
+	<Binding name="CLICK VoidMarkGearSlotButton17:LeftButton"/>
+	<Binding name="CLICK VoidMarkGearSlotButton18:LeftButton"/>
+	<Binding name="VOIDMARKGEAR_SET1">
+		if VoidMarkGearButtons then VoidMarkGearButtons:EquipSetIndex(1) end
+	</Binding>
+	<Binding name="VOIDMARKGEAR_SET2">
+		if VoidMarkGearButtons then VoidMarkGearButtons:EquipSetIndex(2) end
+	</Binding>
+	<Binding name="VOIDMARKGEAR_SET3">
+		if VoidMarkGearButtons then VoidMarkGearButtons:EquipSetIndex(3) end
+	</Binding>
+	<Binding name="VOIDMARKGEAR_SET4">
+		if VoidMarkGearButtons then VoidMarkGearButtons:EquipSetIndex(4) end
+	</Binding>
+	<Binding name="VOIDMARKGEAR_SET5">
+		if VoidMarkGearButtons then VoidMarkGearButtons:EquipSetIndex(5) end
+	</Binding>
+	<Binding name="VOIDMARKGEAR_MENU">
+		if VoidMarkGearButtons and VoidMarkGearButtons.setButton then VoidMarkGearButtons:ToggleMenu(VoidMarkGearButtons.setButton) end
+	</Binding>
+</Bindings>
